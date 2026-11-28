@@ -2,11 +2,12 @@
 
 Give a roleplay character a memory across saved chats. A private folder holds one continuity; each chat is a dated scene. Play scenes out of order: a reply can recall scenes you memorized at earlier story dates, not later ones. You decide what to memorize. Ordinary chats are unchanged.
 
-**v0.1.1** · Stock Open WebUI **0.13.4** · Docker Compose on Linux amd64
+**v0.1.2** · Stock Open WebUI **0.13.4** · Docker Compose on Linux amd64
 
 ## Get started
 
 - **Open WebUI admins:** Follow [Install and operate Reverie](docs/install.md) to add the sidecar to your existing stack and grant a player access to **Reverie Companion**. You’ll need an OpenAI-compatible chat-completions endpoint for memory formation as well as a model for play.
+- **Already on v0.1.1?** [Update the existing Memorize Function](docs/install.md#update-memorize-on-an-existing-v011-install). An image update alone does not change the button.
 - **Players:** If you can’t select **Reverie Companion** as a folder default, ask your admin to install it and grant your account access. Selecting it in a single chat doesn’t turn on memory.
 
 ## Try two scenes
