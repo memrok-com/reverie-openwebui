@@ -1,8 +1,9 @@
 # Install and operate Reverie
 
-This guide targets v0.1.1. If that image is not available yet, follow the
-[v0.1.0 guide](https://github.com/memrok-com/reverie-openwebui/blob/v0.1.0/docs/install.md).
-Existing v0.1.0 installs should use [the single-Action upgrade](#add-the-chat-memory-view-to-an-existing-v010-install), not `apply`.
+This guide targets v0.1.2. If that image is not available yet, follow the
+[v0.1.1 guide](https://github.com/memrok-com/reverie-openwebui/blob/v0.1.1/docs/install.md).
+For an existing v0.1.1 install, [update Memorize in place](#update-memorize-on-an-existing-v011-install).
+For v0.1.0, use the [v0.1.1 upgrade instructions](https://github.com/memrok-com/reverie-openwebui/blob/v0.1.1/docs/install.md#add-the-chat-memory-view-to-an-existing-v010-install) first. Do not run `apply` on an existing installation.
 
 ## Before you start
 
@@ -38,7 +39,7 @@ services:
       REVERIE_REFLECTION_API_KEY: ${REVERIE_REFLECTION_API_KEY:-}
     networks: [default, reverie_internal]
   reverie:
-    image: ghcr.io/memrok-com/reverie-openwebui:v0.1.1
+    image: ghcr.io/memrok-com/reverie-openwebui:v0.1.2
     environment:
       REVERIE_ADAPTER_TOKEN: ${REVERIE_ADAPTER_TOKEN:?Supply runtime adapter token}
     user: '10001:10001'
@@ -131,6 +132,35 @@ does not run cleanup, recall, reflection or repair.
 
 To roll back the addition, remove only **Memory for this chat** from the preset,
 disable that Function, and restore the previous sidecar image pin. Keep both volumes.
+
+## Update Memorize on an existing v0.1.1 install
+
+Open WebUI stores installed Function code independently of the sidecar image.
+v0.1.2 adds progress, a visible result, and duplicate-click protection to
+**Memorize through this reply**. It does not change the engine, storage or preset.
+
+1. Back up both data volumes and record your previous sidecar pin. Update the
+   `reverie` service to the [v0.1.2 release image](https://github.com/memrok-com/reverie-openwebui/releases/tag/v0.1.2).
+   Keep Open WebUI on 0.13.4 and retain the existing volumes, network and token.
+2. From your Compose project, print the complete replacement source from the
+   running v0.1.2 image. This command does not modify Open WebUI:
+
+   ```sh
+   docker compose exec -T -w /package reverie python3 -B -c \
+     'import install; print(next(f["content"] for f in install.bundle("unused", "unused")["functions"] if f["id"] == "reverie_memorize"), end="")'
+   ```
+
+3. In **Admin → Functions**, edit the existing **Memorize through this reply**
+   (`reverie_memorize`). Save its current source privately for rollback, then
+   replace only the source with the output above and save. Reopen the editor
+   and confirm `version: 0.1.2` and that the Action is still enabled. Do not
+   delete or recreate the Function, change its preset binding, or run `apply`.
+4. In a private test scene in an opted-in folder, confirm a save on a completed
+   reply. Check that **Memorizing…** becomes a visible result and that
+   **Memory for this chat** shows the saved cutoff if the result reports success.
+
+To roll back the update, restore the previous source in the same Function and
+restore the prior sidecar pin. Leave both volumes intact.
 
 ## 3. Check your setup
 
