@@ -1,5 +1,5 @@
 _active_memorize = set()
-_unverified = 'Memory save not verified. Check Memory for this chat before retrying.'
+_unverified = 'Memory save not verified. Open “Memories of this chat” before retrying.'
 _save_errors = {
     'INVALID_BRANCH': 'Select a completed character reply on the branch you want to memorize.',
     'UNPLAYED_BRANCH': 'Select a completed character reply on the branch you want to memorize.',
@@ -10,14 +10,14 @@ _save_errors = {
     'LEGACY_SOURCE': 'This release cannot use memory from an earlier preview. Ask your administrator about a clean installation.',
     'MEMORY_CHANGED': 'Memory save not verified: memory changed during this operation. Retry in a surviving scene.',
     'SOURCE_DELETED': 'Memory save not verified: the scene was deleted. Retry in a surviving scene.',
-    'STALE_SELECTION': 'The selected branch changed. Check Memory for this chat, then select the reply you want to memorize.',
-    'REVERIE_UNAVAILABLE': 'Reverie is unavailable. When it is back, check Memory for this chat before retrying.',
-    'REVERIE_TIMEOUT': 'Reverie did not finish in time. Check Memory for this chat before retrying.',
+    'STALE_SELECTION': 'The selected branch changed. Open “Memories of this chat” before selecting the reply you want to memorize.',
+    'REVERIE_UNAVAILABLE': 'Reverie is unavailable. When it is back, open “Memories of this chat” before retrying.',
+    'REVERIE_TIMEOUT': 'Reverie did not finish in time. Open “Memories of this chat” before retrying.',
     'ADAPTER_CONFIG': 'Memory save not verified. Ask your administrator to check the Reverie adapter configuration.',
     'REFLECTION_CONFIG': 'Memory save not verified. Ask your administrator to check the reflection model configuration.',
-    'REFLECTION_FAILED': 'Memory save not verified: reflection failed. Check Memory for this chat before retrying.',
+    'REFLECTION_FAILED': 'Memory save not verified: reflection failed. Open “Memories of this chat” before retrying.',
     'EPISODE_TIME_REQUIRED': 'Memory save not verified: this scene has no story date. Set a story date on a character turn first.',
-    'CHARACTER_BUSY': 'Reverie is busy with another operation. Wait for it to finish, then check Memory for this chat.',
+    'CHARACTER_BUSY': 'Reverie is busy with another operation. Once it finishes, check the open-book button (“Memories of this chat”).',
 }
 
 
@@ -110,7 +110,7 @@ class Action:
             result_text = 'Already memorized through this reply.' if result['status']=='current' else 'Memory saved through this reply.'
         except Exception as error:
             if isinstance(error, sqlite3.Error):
-                result_text = 'Memory save not verified: storage is unavailable. Check Memory for this chat before retrying.'
+                result_text = 'Memory save not verified: storage is unavailable. Open “Memories of this chat” before retrying.'
             elif isinstance(error, SceneError) and isinstance(error.code, str):
                 result_text = _save_errors.get(error.code, _unverified)
             if not running:

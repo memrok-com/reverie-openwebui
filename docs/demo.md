@@ -27,7 +27,7 @@ worker; the sidecar still excludes concurrent jobs for the same continuity.
 After a disconnect or restart, inspect the saved cutoff rather than trusting a
 status that may not have received its final update.
 
-For the chat memory view, check **Memory for this chat** before memorizing,
+For the chat memory view, check **Memories of this chat** before memorizing,
 after a published save (including an empty recollection result), after adding
 later messages, and after selecting an alternate or editing through the saved
 cutoff. Check the saved cutoff from its own button and then from the latest
