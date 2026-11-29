@@ -177,6 +177,6 @@ This release does not support shared or nested folders, attachments or tools in 
 ## Disable without deleting data
 
 1. Change enabled folders to an ordinary default model.
-2. In native Admin Functions, disable **Reverie continuity**, **Reverie native deletion**, **What reached this reply?**, **Memorize through this reply**, and **Memory for this chat**. Detach the Actions from the preset or disable/remove the preset through model administration.
+2. In native Admin Functions, disable **Reverie continuity**, **Reverie native deletion**, **What reached this reply?**, **Memorize through this reply**, and **Memories of this chat** (`reverie_memory`, named **Memory for this chat** in v0.1.2). Detach the Actions from the preset or disable/remove the preset through model administration.
 3. Verify an ordinary chat. Then remove the sidecar service and its dedicated network configuration, remove the Reverie environment entries from the UI, and recreate it normally without changing its image or existing data volume.
 4. Keep both named volumes. The UI volume contains chats and Reverie records; `reverie_data` contains engine databases. Do **not** use `docker compose down --volumes` to disable Reverie.
