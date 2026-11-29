@@ -93,10 +93,15 @@ To add another player, open **Access Control** for **Reverie Companion** in Open
 ## Add the chat memory view to an existing v0.1.0 install
 
 This is a native addition of one Function and one preset binding. It requires a
-v0.1.1 sidecar with `inspectEpisode`; the original v0.1.0 engine
+v0.1.1 or newer sidecar with `inspectEpisode`; the original v0.1.0 engine
 does not provide that method. Keep the existing installation and data. Do not
 run `apply`, recreate the preset, or import the whole candidate bundle over an
 existing install: the clean installer continues to refuse ID conflicts.
+
+The Function ID stays `reverie_memory`. The display name is
+**Memory for this chat** in the v0.1.1 and v0.1.2 release images and
+**Memories of this chat** in newer bundles with the open-book icon. Use the
+name in the bundle you render below.
 
 1. Back up both data volumes. Replace only the sidecar image with one that
    includes the chat memory view. Keep the same project, volumes, network and
@@ -107,15 +112,15 @@ existing install: the clean installer continues to refuse ID conflicts.
    include the other Functions or the model object.
 2. In native **Admin → Functions**, confirm `reverie_memory` does not already
    exist. Import that single-Function JSON with **Import JSON**.
-   Confirm the ID is `reverie_memory`, the name is **Memory for this chat**, and
-   the content matches the reviewed candidate. Enable it as an Action. Leave
-   the existing Filter, Event and Actions intact.
+   Confirm the ID is `reverie_memory` and the name and source match the
+   rendered bundle. Enable it as an Action. Leave the existing Filter, Event
+   and Actions intact.
 3. Edit the **existing Reverie Companion** preset in native model administration.
-   Append **Memory for this chat** to its selected Actions. Preserve every
+   Append the imported chat memory Action to its selected Actions. Preserve every
    existing Action, base model, parameter, capability and access grant, then
    save. Do not import or recreate the preset from the bundle.
 4. As the granted player, open an existing private opted-in saved chat and use
-   **Memory for this chat** under the latest completed reply. Confirm the saved
+   the chat memory Action under the latest completed reply. Confirm the saved
    cutoff and recollections, or the explicit not-memorized/empty/re-memorizing state.
    Verify the two existing Actions still appear and the native deletion Event
    remains active. No chat or memory needs to be regenerated for this addition.
@@ -130,8 +135,9 @@ recollections is distinct from a scene that was never memorized. Pending native
 deletion cleanup or unavailable/corrupt provenance storage blocks the view; it
 does not run cleanup, recall, reflection or repair.
 
-To roll back the addition, remove only **Memory for this chat** from the preset,
-disable that Function, and restore the previous sidecar image pin. Keep both volumes.
+To roll back the addition, remove only the imported chat memory Action from the
+preset, disable `reverie_memory`, and restore the previous sidecar image pin.
+Keep both volumes.
 
 ## Update Memorize on an existing v0.1.1 install
 
