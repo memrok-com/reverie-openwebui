@@ -16,6 +16,9 @@ PROMPTS = {
 UPGRADE_PROMPTS = dict(PROMPTS,
     ordinary='SYNTH_PILOT_UPGRADE_ORDINARY compass harbor',
     later='SYNTH_PILOT_UPGRADE_LATER What compass did I keep at the harbor?')
+RESTORE_PROMPTS = dict(PROMPTS,
+    ordinary='SYNTH_PILOT_RESTORE_ORDINARY compass harbor',
+    later='SYNTH_PILOT_RESTORE_LATER What compass did I keep at the harbor?')
 SOURCE_DATE = '2024-06-01'
 RECALL_DATE = '2024-07-01'
 # The original recall scene remains in the retained chronology. Two episodes
@@ -171,7 +174,8 @@ if __name__ == '__main__':
         mode = sys.argv[1]
         sys.path.insert(0, '/tmp/compat-package')
         result = {'bootstrap': bootstrap, 'native-state': native_state, 'collect': collect,
-                  'collect-upgrade': lambda: collect(UPGRADE_PROMPTS)}[mode]()
+                  'collect-upgrade': lambda: collect(UPGRADE_PROMPTS),
+                  'collect-restore': lambda: collect(RESTORE_PROMPTS)}[mode]()
         print(json.dumps(result))
     except Exception:
         # Never print HTTP responses, tokens, database content or tracebacks.

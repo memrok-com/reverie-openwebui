@@ -1,5 +1,5 @@
 name: Open WebUI compatibility probe
-run-name: ${{ inputs.correlation != '' && format('compatibility-report-{0}', inputs.correlation) || 'Open WebUI compatibility probe' }}
+run-name: ${{ inputs.qualification_correlation != '' && format('compatibility-qualification-{0}', inputs.qualification_correlation) || inputs.correlation != '' && format('compatibility-report-{0}', inputs.correlation) || 'Open WebUI compatibility probe' }}
 on:
   pull_request:
     paths:
@@ -31,13 +31,16 @@ on:
       to_adapter:
         description: 'Qualification: proposed Reverie digest'
         type: string
+      qualification_correlation:
+        description: 'Qualification dispatch nonce (32 lowercase hex digits)'
+        type: string
 permissions: {}
 jobs:
   latest:
     name: Probe upstream latest
     if: >-
       github.event_name == 'pull_request' ||
-      (github.event_name == 'workflow_dispatch' &&
+      (github.event_name == 'workflow_dispatch' && inputs.qualification_correlation == '' &&
        !(inputs.from_ui || inputs.from_adapter || inputs.to_ui || inputs.to_adapter)) ||
       (github.repository_id == '1469823243' && github.ref == 'refs/heads/main' &&
         github.event_name == 'schedule' && vars.REVERIE_COMPAT_ARMED == 'true')
@@ -161,7 +164,7 @@ jobs:
     name: Qualify exact deployment pair
     if: >-
       github.event_name == 'workflow_dispatch' &&
-      (inputs.from_ui || inputs.from_adapter || inputs.to_ui || inputs.to_adapter)
+      (inputs.from_ui || inputs.from_adapter || inputs.to_ui || inputs.to_adapter || inputs.qualification_correlation)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -179,12 +182,17 @@ jobs:
         env:
           LEGACY_UI: ${{ inputs.ui_digest }}
           LEGACY_CORRELATION: ${{ inputs.correlation }}
+          QUALIFICATION_CORRELATION: ${{ inputs.qualification_correlation }}
         run: |
           set -eu
           test -z "$LEGACY_UI" && test -z "$LEGACY_CORRELATION" || {
             echo 'Qualification cannot be combined with legacy report inputs' >&2
             exit 1
           }
+          if [ -n "$QUALIFICATION_CORRELATION" ]; then
+            printf '%s\n' "$QUALIFICATION_CORRELATION" | grep -Ex '[0-9a-f]{32}' >/dev/null
+            test "${#QUALIFICATION_CORRELATION}" = 32
+          fi
           python3 -B -m compatibility.promotion --validate-only \
             --from-ui "$FROM_UI" --from-adapter "$FROM_ADAPTER" \
             --to-ui "$TO_UI" --to-adapter "$TO_ADAPTER" --output "$RUNNER_TEMP/qualification"
@@ -205,6 +213,13 @@ jobs:
           name: compatibility-qualification-${{ github.run_attempt }}
           path: ${{ runner.temp }}/qualification/qualification.json
           if-no-files-found: error
+      - name: Publish a determinate qualification blocker
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: compatibility-blocker-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qualification/blocker.json
+          if-no-files-found: ignore
       - name: Preserve bounded failed qualification diagnostics
         if: failure()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -219,7 +234,7 @@ jobs:
     if: >-
       github.repository_id == '1469823243' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-      inputs.ui_digest == '' && inputs.correlation == '' &&
+      inputs.ui_digest == '' && inputs.correlation == '' && inputs.qualification_correlation == '' &&
       !(inputs.from_ui || inputs.from_adapter || inputs.to_ui || inputs.to_adapter) &&
       vars.REVERIE_COMPAT_ARMED == 'true' && needs.latest.outputs.proof != ''
     concurrency:

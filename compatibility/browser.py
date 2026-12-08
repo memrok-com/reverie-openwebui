@@ -80,6 +80,8 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
                 expect(picker).to_be_visible()
             checkpoint('browser-ordinary-turn')
             turn(ordinary, prompts['ordinary'], phase='browser-ordinary')
+            ordinary.close()
+            source = None
             if retained_folder is None:
                 checkpoint('browser-folder-model')
                 source = context.new_page()
@@ -101,9 +103,11 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
                     time.sleep(0.5)
                 else:
                     raise RuntimeError('synthetic-source-not-published')
+            checkpoint('browser-recall-page')
+            later = source if source is not None else context.new_page()
+            checkpoint('browser-recall-navigation')
+            later.goto(path, wait_until='commit', timeout=20000)
             checkpoint('browser-recall-model')
-            later = context.new_page()
-            later.goto(path, wait_until='domcontentloaded')
             # The editor may render before the saved folder's model wins over
             # the ordinary chat's last selected model in a new browser session.
             expect(later.get_by_role('button', name='Selected model: Reverie Companion')).to_be_visible(timeout=18000)
