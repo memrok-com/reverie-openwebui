@@ -61,19 +61,52 @@ that a seeded installation from the starting pair can be recreated with the new
 images and both volumes retained. It reads back the existing accounts, native
 Functions and preset without updating them, and checks that a new dated chat
 can recall the original saved scene while ordinary chat remains isolated. The
-receipt `compatibility-qualification-<attempt>/qualification.json` is written
-only after both journeys and cleanup pass. Identical inputs are a baseline
+receipt `compatibility-qualification-<attempt>/qualification.json` records
+fresh install, retained state, recovery and cleanup separately. The recovery
+check restores both stopped synthetic volumes into the exact starting images,
+verifies the pre-upgrade chat and native bundle, and exercises recall again.
+Only `recovery: "pass"` is positive recovery evidence. Identical inputs are a baseline
 recreation check, not evidence for a new version. Branch runs are review evidence
 only; for a pin change link the exact successful `main` run and attempt and check
 that both pairs in the receipt match the old and new stack definitions.
 
 A candidate whose expected native bundle differs from the installed bundle
 needs a separately reviewed migration. This job does not overwrite Functions or
-prove rollback of database migrations. Check the actual installed bundle and
+qualify a live backup. Check the actual installed bundle and
 recall on the target stack, and preserve a restorable checkpoint of both data
 volumes before deploying. Only a reviewed Git change in the deployment repository
 can promote a pair; the discovery probe, qualification and adapter release do
 not deploy it.
+
+## Stable-release watcher
+
+`python3 -B -m compatibility.watch --state /private/path/release-watcher.json`
+shows what the watcher would qualify. It uses authenticated `gh` and the Docker
+Buildx registry client. It reads the latest published stable Open WebUI release,
+resolves its versioned image, and tests it with the latest published Reverie
+image (release-note digest and versioned tag must agree). The starting pair is
+the Git-pinned Stacksmith Reverie overlay, not a read of a running installation.
+Intermediate releases superseded between polls do not need separate deployment
+proposals. An adapter release or starting-pair change qualifies a new exact pair.
+
+- `--dispatch` also runs main-branch qualification. The private ledger reserves
+  a correlation nonce before dispatching. An ambiguous call is reconciled by
+  nonce, not retried blindly. Inspect the exact run before resetting an
+  unresolved reservation. Retain the ledger when pausing or restarting. Each new
+  Reverie `main` revision invalidates prior qualification, even if the image
+  pair did not change; an in-flight older run can finish but cannot propose pins.
+- `--dispatch --write` also creates or updates one Reverie issue on a verified
+  blocker, or opens one Stacksmith PR on a digest-bound fresh, upgrade and
+  recovery pass. A missing or inconclusive result does not open a deployment PR
+  or get reported as a compatibility defect. The watcher reuses #11 for 0.14.0
+  and does not reopen closed issues or PRs. It checks the starting pins again
+  before proposing a change and never writes to the default branch.
+
+Run only one active writer against this repository pair. Use the existing
+polling schedule; pause that schedule to stop. Leave the legacy
+`REVERIE_COMPAT_ARMED` issue writer disabled for this route. Review and merge,
+adapter publication, and live deployment and backup checks remain outside the
+watcher. A successful synthetic recovery does not prove a live backup exists.
 
 ## Confirmed-pair intake
 

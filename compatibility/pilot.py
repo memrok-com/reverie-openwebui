@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Report-only released-artifact compatibility pilot. Docker runs only on explicit invocation."""
 import argparse
+from contextlib import ExitStack
 from datetime import datetime, timezone
 import hashlib
 from ipaddress import IPv4Address, IPv4Network
@@ -15,9 +16,11 @@ import time
 import uuid
 
 if __package__:
-    from .inside import PROMPTS, UPGRADE_PROMPTS, PASSWORD, SOURCE_DATE, RECALL_DATE, UPGRADE_RECALL_DATE
+    from .inside import PROMPTS, UPGRADE_PROMPTS, RESTORE_PROMPTS, PASSWORD, SOURCE_DATE, RECALL_DATE, UPGRADE_RECALL_DATE
+    from .recovery import checkpoint as archive_checkpoint, restore
 else:
-    from inside import PROMPTS, UPGRADE_PROMPTS, PASSWORD, SOURCE_DATE, RECALL_DATE, UPGRADE_RECALL_DATE
+    from inside import PROMPTS, UPGRADE_PROMPTS, RESTORE_PROMPTS, PASSWORD, SOURCE_DATE, RECALL_DATE, UPGRADE_RECALL_DATE
+    from recovery import checkpoint as archive_checkpoint, restore
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = 'ghcr.io/open-webui/open-webui@sha256:d6c085678f7e3f474aa2a92ac9831cb68759dcfd951de250ebbb37dac5cd0255'
@@ -191,7 +194,7 @@ def ready_package(docker):
     return hashlib.sha256(package).hexdigest()
 
 
-def run(output, ui, adapter, *, starting=None):
+def run(output, ui, adapter, *, starting=None, prove_recovery=False):
     """Use isolated synthetic volumes; an upgrade never runs the clean installer twice."""
     output.mkdir(parents=True, exist_ok=False)
     output = output.resolve()
@@ -212,7 +215,7 @@ def run(output, ui, adapter, *, starting=None):
         nonlocal step
         step = name
 
-    with tempfile.TemporaryDirectory(prefix='reverie-pilot-docker-') as config:
+    with tempfile.TemporaryDirectory(prefix='reverie-pilot-docker-') as config, ExitStack() as resources:
         docker = Docker(Path(config), project, manifest)
         try:
             # Refuse any pre-existing project resources, including stopped containers.
@@ -256,6 +259,8 @@ def run(output, ui, adapter, *, starting=None):
                     native = docker.inside('native-state')
                     if native.get('status') != 'ready':
                         raise RuntimeError('starting-native-state-not-verified')
+                    archives = (resources.enter_context(archive_checkpoint(docker, project, before, initial[1], checkpoint))
+                                if prove_recovery else None)
                     step = 'recreate-exact-pair-with-retained-volumes'
                     manifest.write_text(json.dumps(compose(ui, adapter), indent=2) + '\n')
                     docker.compose(['up', '-d', '--pull', 'never', '--force-recreate',
@@ -280,6 +285,32 @@ def run(output, ui, adapter, *, starting=None):
                         (output/'upgrade-evidence.json').write_text(json.dumps(upgraded, indent=2) + '\n')
                         status, check_name = evaluate_upgrade(evidence, upgraded)
                         report.update(status=status, check=check_name, upgrade=status)
+                        if archives is not None and status == 'tested/pass':
+                            restore(docker, project, after, initial[1], archives,
+                                    lambda: manifest.write_text(json.dumps(compose(*initial)) + '\n'), checkpoint)
+                            checkpoint('restore-image-and-package-identity')
+                            restored = inspect_pair(docker, project, initial, report['images'])
+                            if (restored['fixture']['Id'] != before['fixture']['Id']
+                                    or ready_package(docker) != report['package_sha256']):
+                                raise RuntimeError('restored-fixture-or-package-changed')
+                            checkpoint('restore-native-and-chat-state')
+                            if (docker.inside('native-state') != native
+                                    or docker.inside('collect')['chats'] != evidence['chats']
+                                    or set(docker.inside('collect-upgrade')['chats']) != {'source'}):
+                                raise RuntimeError('pre-upgrade-state-not-restored')
+                            checkpoint('restore-browser-recall')
+                            report['restore_browser_diagnostic'] = {}
+                            recovered = check(ui_url(restored['ui'], project), RESTORE_PROMPTS, PASSWORD,
+                                              lambda: docker.inside('collect-restore'),
+                                              lambda name: checkpoint('restore-' + name),
+                                              report['restore_browser_diagnostic'],
+                                              retained_folder=evidence['chats']['source']['folder'])
+                            if recovered['chats'].get('source') != evidence['chats']['source']:
+                                raise RuntimeError('restored-source-changed')
+                            status, reason = evaluate(recovered, RESTORE_PROMPTS, recall_date=UPGRADE_RECALL_DATE)
+                            report['restore'] = dict(status=status, check=reason)
+                            if status != 'tested/pass':
+                                report.update(status='indeterminate', check='restore-'+reason)
         except KeyboardInterrupt:
             report.update(status='indeterminate', check='interrupted')
         except Exception:
