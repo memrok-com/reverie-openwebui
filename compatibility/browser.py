@@ -214,7 +214,9 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
                 # offers a composer. Enter Chats through the folder's own UI.
                 checkpoint('browser-recall-open-folder-chats')
                 folder_region = later.get_by_role('region', name='Folder', exact=True)
-                folder_region.get_by_role('button', name='Chats', exact=True).click()
+                chats_tab = folder_region.get_by_role('tab', name='Chats', exact=True)
+                chats_tab.click()
+                expect(chats_tab).to_have_attribute('aria-selected', 'true')
                 expect(preset).to_be_visible(timeout=18000)
             turn(later, prompts['later'], RECALL_DATE if retained_folder is None else UPGRADE_RECALL_DATE,
                  phase='browser-recall')
