@@ -4,7 +4,7 @@ import re
 import time
 from urllib.request import Request, urlopen
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Error as BrowserError, expect, sync_playwright
 
 if __package__:
     from .inside import RECALL_DATE, SOURCE_DATE, UPGRADE_RECALL_DATE
@@ -128,19 +128,20 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
             failed_requests = []
             later.on('requestfailed', lambda request: failed_requests.append(request.resource_type)
                      if request.url.startswith(base + '/') and len(failed_requests) < 20 else None)
-            later.goto(path, wait_until='domcontentloaded')
-            # The editor may render before the saved folder's model wins over
-            # the ordinary chat's last selected model in a new browser session.
+            phase = 'navigate'
             try:
+                later.goto(path, wait_until='commit', timeout=20000)
+                phase = 'wait-for-folder-model'
+                # The editor may render before the saved folder's model wins.
                 expect(later.get_by_role('button', name='Selected model: Reverie Companion')).to_be_visible(timeout=18000)
-            except AssertionError:
+            except (AssertionError, BrowserError) as error:
                 diagnostic['recall_start'] = {
+                    'phase': phase, 'error_type': type(error).__name__,
                     'on_folder_route': later.url == path,
-                    'editor': later.locator('#chat-input').is_visible(),
-                    'ordinary_model_selected': later.get_by_role('button', name='Selected model: synthetic-companion').is_visible(),
-                    'model_selector': later.locator('#model-selector-model-button').is_visible(),
                     'failed_request_types': failed_requests,
                     'same_origin': later.url.startswith(base + '/'),
+                    'net_aborted': 'ERR_ABORTED' in str(error),
+                    'net_changed': 'ERR_NETWORK_CHANGED' in str(error),
                 }
                 raise
             turn(later, prompts['later'], RECALL_DATE if retained_folder is None else UPGRADE_RECALL_DATE,

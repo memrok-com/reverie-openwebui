@@ -150,7 +150,11 @@ class Docker:
         process = subprocess.run(self.base + args, input=data, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, env=self.env, timeout=timeout)
         if process.returncode:
-            raise RuntimeError('docker-command-failed')
+            allowed = {'tar-no-space': b'No space left on device', 'tar-changed': b'file changed as we read it',
+                       'container-executable': b'executable file not found', 'command-missing': b'not found',
+                       'permission-denied': b'Permission denied', 'no-volume': b'no such volume'}
+            code = next((name for name, marker in allowed.items() if marker in process.stderr), 'docker-command-failed')
+            raise RuntimeError(code)
         return process.stdout
 
     def compose(self, args, **kwargs):
@@ -289,13 +293,15 @@ def run(output, ui, adapter, *, starting=None, local_adapter_id=None):
                         raise RuntimeError('starting-native-state-not-verified')
                     archives = None
                     if local_adapter_id:
-                        step = 'checkpoint-stopped-synthetic-volumes'
+                        step = 'checkpoint-stop-synthetic-writers'
                         docker.compose(['stop', 'ui', 'adapter'])
                         for service in ('ui', 'adapter'):
                             if json.loads(docker.run(['inspect', before[service]['Id']]))[0]['State']['Running']:
                                 raise RuntimeError('snapshot-writer-still-running')
-                        archives = {name: snapshot_volume(docker, project, name)
-                                    for name in ('ui_data', 'engine_data')}
+                        archives = {}
+                        for name in ('ui_data', 'engine_data'):
+                            step = 'checkpoint-copy-' + name
+                            archives[name] = snapshot_volume(docker, project, name)
                     step = 'recreate-exact-pair-with-retained-volumes'
                     manifest.write_text(json.dumps(compose(ui, adapter), indent=2) + '\n')
                     docker.compose(['up', '-d', '--pull', 'never', '--force-recreate',
@@ -368,9 +374,16 @@ def run(output, ui, adapter, *, starting=None, local_adapter_id=None):
                             report['restore'] = {'status': recovery_status, 'check': recovery_check}
         except KeyboardInterrupt:
             report.update(status='indeterminate', check='interrupted')
-        except Exception:
+        except Exception as error:
             # Docker errors can contain registry/proxy information; do not persist their output.
             report.update(status='indeterminate', check=step)
+            if local_adapter_id:
+                report['diagnostic_error_type'] = type(error).__name__
+                if (type(error) is RuntimeError and str(error) in {
+                        'tar-no-space', 'tar-changed', 'container-executable', 'command-missing',
+                        'permission-denied', 'no-volume', 'docker-command-failed',
+                        'snapshot-writer-still-running', 'unexpected-snapshot-volume'}):
+                    report['diagnostic_error_code'] = str(error)
         finally:
             if started:
                 try:
