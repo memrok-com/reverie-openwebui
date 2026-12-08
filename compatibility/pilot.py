@@ -191,7 +191,7 @@ def ready_package(docker):
     return hashlib.sha256(package).hexdigest()
 
 
-def run(output, ui, adapter, *, starting=None):
+def run(output, ui, adapter, *, starting=None, local_adapter_id=None):
     """Use isolated synthetic volumes; an upgrade never runs the clean installer twice."""
     output.mkdir(parents=True, exist_ok=False)
     output = output.resolve()
@@ -220,9 +220,12 @@ def run(output, ui, adapter, *, starting=None):
                 raise RuntimeError('project-collision')
             step = 'digest-pull-and-inspect'
             for ref in dict.fromkeys((UI, ui, adapter, *initial)):
-                docker.run(['pull', '--platform', 'linux/amd64', ref], timeout=900)
+                local = local_adapter_id is not None and ref == adapter
+                if not local:
+                    docker.run(['pull', '--platform', 'linux/amd64', ref], timeout=900)
                 metadata = json.loads(docker.run(['image', 'inspect', ref]))[0]
-                if metadata['Architecture'] != 'amd64' or metadata['Os'] != 'linux' or ref not in metadata['RepoDigests']:
+                expected_image = metadata['Id'] == local_adapter_id if local else ref in metadata['RepoDigests']
+                if metadata['Architecture'] != 'amd64' or metadata['Os'] != 'linux' or not expected_image:
                     raise RuntimeError('image-identity-mismatch')
                 report['images'][ref] = metadata['Id']
             started = True

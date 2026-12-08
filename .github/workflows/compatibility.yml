@@ -11,6 +11,9 @@ on:
     - cron: '37 4 * * *'
   workflow_dispatch:
     inputs:
+      diagnostic_0140:
+        description: 'Run unreleased 0.14.0 diagnostic on its isolated branch'
+        type: boolean
       ui_digest:
         description: 'Pinned Open WebUI digest: sha256 followed by 64 lowercase hex digits (with colon)'
         required: false
@@ -33,11 +36,42 @@ on:
         type: string
 permissions: {}
 jobs:
+  diagnostic:
+    name: Open WebUI 0.14.0 diagnostic candidate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/probe/owui-0140-v012' && inputs.diagnostic_0140
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install headless browser
+        run: |
+          python3 -m venv "$RUNNER_TEMP/compat-venv"
+          "$RUNNER_TEMP/compat-venv/bin/pip" install 'playwright==1.65.2'
+          "$RUNNER_TEMP/compat-venv/bin/python" -m playwright install --with-deps chromium
+      - name: Compare stock 0.14.0 against unchanged v0.1.2 Functions and preset
+        run: |
+          env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 \
+            "$RUNNER_TEMP/compat-venv/bin/python" -B -m compatibility.probe_0140 "$RUNNER_TEMP/owui-0140"
+      - name: Preserve bounded diagnostic result
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: owui-0140-diagnostic-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/owui-0140/identity.json
+            ${{ runner.temp }}/owui-0140/*/result.json
+          if-no-files-found: warn
+          retention-days: 30
   latest:
     name: Probe upstream latest
     if: >-
       github.event_name == 'pull_request' ||
       (github.event_name == 'workflow_dispatch' &&
+       !inputs.diagnostic_0140 &&
        !(inputs.from_ui || inputs.from_adapter || inputs.to_ui || inputs.to_adapter)) ||
       (github.repository_id == '1469823243' && github.ref == 'refs/heads/main' &&
         github.event_name == 'schedule' && vars.REVERIE_COMPAT_ARMED == 'true')
