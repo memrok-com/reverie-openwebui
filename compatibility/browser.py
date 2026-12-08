@@ -6,6 +6,11 @@ from urllib.request import Request, urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
+if __package__:
+    from .inside import RECALL_DATE, SOURCE_DATE, UPGRADE_RECALL_DATE
+else:
+    from inside import RECALL_DATE, SOURCE_DATE, UPGRADE_RECALL_DATE
+
 
 def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_folder=None):
     def api(path, data=None, token=None):
@@ -81,7 +86,7 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
                 source.goto(path, wait_until='domcontentloaded')
                 expect(source.get_by_role('button', name='Selected model: Reverie Companion')).to_be_visible(timeout=18000)
                 checkpoint('browser-dated-source-turn')
-                turn(source, prompts['source'], '2024-06-01', phase='browser-source')
+                turn(source, prompts['source'], SOURCE_DATE, phase='browser-source')
                 checkpoint('browser-memorize-dialog')
                 source.get_by_role('button', name='Memorize through this reply', exact=True).last.press('Enter')
                 dialog = source.get_by_role('dialog', name=re.compile('Memorize through this reply', re.I))
@@ -102,7 +107,8 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
             # The editor may render before the saved folder's model wins over
             # the ordinary chat's last selected model in a new browser session.
             expect(later.get_by_role('button', name='Selected model: Reverie Companion')).to_be_visible(timeout=18000)
-            turn(later, prompts['later'], '2024-07-01', phase='browser-recall')
+            turn(later, prompts['later'], RECALL_DATE if retained_folder is None else UPGRADE_RECALL_DATE,
+                 phase='browser-recall')
             checkpoint('browser-recall-inspector')
             later.get_by_role('button', name='What reached this reply?', exact=True).last.press('Enter')
             expect(later.get_by_role('dialog', name=re.compile('What reached this reply', re.I))).to_be_visible(timeout=12000)

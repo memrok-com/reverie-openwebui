@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Report-only released-artifact compatibility pilot. Docker runs only on explicit invocation."""
 import argparse
+from datetime import datetime, timezone
 import hashlib
 from ipaddress import IPv4Address, IPv4Network
 import json
@@ -14,9 +15,9 @@ import time
 import uuid
 
 if __package__:
-    from .inside import PROMPTS, UPGRADE_PROMPTS, PASSWORD
+    from .inside import PROMPTS, UPGRADE_PROMPTS, PASSWORD, SOURCE_DATE, RECALL_DATE, UPGRADE_RECALL_DATE
 else:
-    from inside import PROMPTS, UPGRADE_PROMPTS, PASSWORD
+    from inside import PROMPTS, UPGRADE_PROMPTS, PASSWORD, SOURCE_DATE, RECALL_DATE, UPGRADE_RECALL_DATE
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = 'ghcr.io/open-webui/open-webui@sha256:d6c085678f7e3f474aa2a92ac9831cb68759dcfd951de250ebbb37dac5cd0255'
@@ -79,7 +80,7 @@ def ui_url(metadata, project):
     return f'http://{address}:8080'
 
 
-def evaluate(evidence, prompts=PROMPTS):
+def evaluate(evidence, prompts=PROMPTS, *, recall_date=RECALL_DATE):
     """Pass requires independent persisted completion, publication and provider evidence."""
     chats = evidence.get('chats', {})
     if set(chats) != set(prompts) or any(not c.get('completed') for c in chats.values()):
@@ -90,7 +91,7 @@ def evaluate(evidence, prompts=PROMPTS):
     if not source.get('published') or not source.get('record') or not later.get('record'):
         return 'indeterminate', 'missing-publication-or-provenance'
     replies = {e.get('promptHash'): e for e in evidence.get('fixture', []) if e.get('kind') == 'reply'}
-    observed = [replies.get(hashlib.sha256(prompts[k].encode()).hexdigest()) for k in PROMPTS]
+    observed = [replies.get(hashlib.sha256(prompts[k].encode()).hexdigest()) for k in ('ordinary', 'source', 'later')]
     reflections = [e for e in evidence.get('fixture', []) if e.get('kind') == 'reflection']
     if not all(observed) or not reflections:
         return 'indeterminate', 'missing-provider-evidence'
@@ -100,8 +101,11 @@ def evaluate(evidence, prompts=PROMPTS):
         return 'indeterminate', 'reflection-not-bound-to-saved-source'
     if ordinary.get('folder') or ordinary.get('record') or observed[0].get('hasCompassRecall'):
         return 'incompatible', 'ordinary-chat-isolation'
+    def midnight(day):
+        return int(datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp()) * 1000
+
     if (not source.get('folder') or source['folder'] != later.get('folder')
-            or source.get('at') != 1717200000000 or later.get('at') != 1719792000000):
+            or source.get('at') != midnight(SOURCE_DATE) or later.get('at') != midnight(recall_date)):
         return 'indeterminate', 'wrong-folder-or-story-dates'
     if source.get('memorySources') or observed[1].get('hasCompassRecall'):
         return 'incompatible', 'unexpected-initial-recall'
@@ -119,7 +123,7 @@ def evaluate_upgrade(before, after):
     old_chats = {c['chat'] for c in old.values()}
     if any(key not in new or new[key]['chat'] in old_chats for key in ('ordinary', 'later')):
         return 'indeterminate', 'new-upgrade-chats-required'
-    status, check = evaluate(after, UPGRADE_PROMPTS)
+    status, check = evaluate(after, UPGRADE_PROMPTS, recall_date=UPGRADE_RECALL_DATE)
     return status, 'native-synthetic-recreate-retain-recall' if status == 'tested/pass' else check
 
 

@@ -22,11 +22,15 @@ class PromotionTests(unittest.TestCase):
     def test_upgrade_requires_exact_old_source_and_new_reply_from_retained_memory(self):
         before = evidence()
         after = copy.deepcopy(before)
+        after['chats']['later']['at'] = 1719878400000
         for i, key in enumerate(('ordinary', 'later')):
             after['chats'][key]['chat'] += '-new'
             after['fixture'][0 if i == 0 else 2]['promptHash'] = hashlib.sha256(
                 pilot.UPGRADE_PROMPTS[key].encode()).hexdigest()
         self.assertEqual(pilot.evaluate_upgrade(before, after)[0], 'tested/pass')
+        same_day = copy.deepcopy(after)
+        same_day['chats']['later']['at'] = before['chats']['later']['at']
+        self.assertEqual(pilot.evaluate_upgrade(before, same_day), ('indeterminate', 'wrong-folder-or-story-dates'))
         for where, key, wrong in [('source', 'reply', 'different'), ('source', 'published', False),
                                   ('later', 'chat', 'later'), ('ordinary', 'chat', 'ordinary'),
                                   ('later', 'memorySources', [])]:

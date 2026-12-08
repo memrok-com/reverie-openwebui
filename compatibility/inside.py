@@ -15,6 +15,11 @@ PROMPTS = {
 UPGRADE_PROMPTS = dict(PROMPTS,
     ordinary='SYNTH_PILOT_UPGRADE_ORDINARY compass harbor',
     later='SYNTH_PILOT_UPGRADE_LATER What compass did I keep at the harbor?')
+SOURCE_DATE = '2024-06-01'
+RECALL_DATE = '2024-07-01'
+# The original recall scene remains in the retained chronology. Two episodes
+# cannot start at the same instant, even if neither has been memorized.
+UPGRADE_RECALL_DATE = '2024-07-02'
 
 
 def api(path, value=None, token=None):
@@ -112,7 +117,7 @@ def collect(prompts=PROMPTS):
         owner = db.execute('SELECT id FROM user WHERE email=?', ('player@pilot.invalid',)).fetchone()[0]
         for chat_id, folder_id, raw in db.execute('SELECT id,folder_id,chat FROM chat WHERE user_id=?', (owner,)):
             messages = json.loads(raw).get('history', {}).get('messages', {})
-            for key, prompt in PROMPTS.items():
+            for key, prompt in prompts.items():
                 for message in messages.values():
                     if message.get('role') != 'user' or message.get('content') != prompt:
                         continue
