@@ -36,17 +36,20 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
         player_reverie_model=any(m.get('id') == 'reverie-companion' for m in models),
     )
 
-    def turn(page, prompt, date=None):
+    def turn(page, prompt, date=None, *, phase):
         editor = page.locator('#chat-input')
         expect(editor).to_be_visible(timeout=18000)
         editor.fill(prompt)
         editor.press('Enter')
         if date:
+            checkpoint(phase + '-date-dialog')
             dialog = page.get_by_role('dialog', name=re.compile('Story date', re.I))
             expect(dialog).to_be_visible(timeout=15000)
             dialog.get_by_role('textbox').fill(date)
             dialog.get_by_role('button', name='Confirm', exact=True).click()
+        checkpoint(phase + '-completion')
         expect(page.get_by_text(re.compile(r'^Synthetic completed reply:')).filter(visible=True)).to_have_count(1, timeout=16000)
+        checkpoint(phase + '-saved-route')
         page.wait_for_url(re.compile(r'/c/[^/]+$'), timeout=15000)
 
     checkpoint('browser-launch')
@@ -71,14 +74,14 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
                 checkpoint('browser-ordinary-selection')
                 expect(picker).to_be_visible()
             checkpoint('browser-ordinary-turn')
-            turn(ordinary, prompts['ordinary'])
+            turn(ordinary, prompts['ordinary'], phase='browser-ordinary')
             if retained_folder is None:
                 checkpoint('browser-folder-model')
                 source = context.new_page()
                 source.goto(path, wait_until='domcontentloaded')
                 expect(source.get_by_role('button', name='Selected model: Reverie Companion')).to_be_visible(timeout=18000)
                 checkpoint('browser-dated-source-turn')
-                turn(source, prompts['source'], '2024-06-01')
+                turn(source, prompts['source'], '2024-06-01', phase='browser-source')
                 checkpoint('browser-memorize-dialog')
                 source.get_by_role('button', name='Memorize through this reply', exact=True).last.press('Enter')
                 dialog = source.get_by_role('dialog', name=re.compile('Memorize through this reply', re.I))
@@ -93,10 +96,13 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
                     time.sleep(0.5)
                 else:
                     raise RuntimeError('synthetic-source-not-published')
-            checkpoint('browser-recall-turn')
+            checkpoint('browser-recall-model')
             later = context.new_page()
             later.goto(path, wait_until='domcontentloaded')
-            turn(later, prompts['later'], '2024-07-01')
+            # The editor may render before the saved folder's model wins over
+            # the ordinary chat's last selected model in a new browser session.
+            expect(later.get_by_role('button', name='Selected model: Reverie Companion')).to_be_visible(timeout=18000)
+            turn(later, prompts['later'], '2024-07-01', phase='browser-recall')
             checkpoint('browser-recall-inspector')
             later.get_by_role('button', name='What reached this reply?', exact=True).last.press('Enter')
             expect(later.get_by_role('dialog', name=re.compile('What reached this reply', re.I))).to_be_visible(timeout=12000)
