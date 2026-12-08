@@ -88,6 +88,11 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
                 checkpoint('browser-dated-source-turn')
                 turn(source, prompts['source'], SOURCE_DATE, phase='browser-source')
                 checkpoint('browser-memorize-dialog')
+                def memorize_response(response):
+                    if response.url == base + '/api/chat/actions/reverie_memorize':
+                        diagnostic['memorize_http_status'] = response.status
+
+                source.on('response', memorize_response)
                 source.get_by_role('button', name='Memorize through this reply', exact=True).last.press('Enter')
                 dialog = source.get_by_role('dialog', name=re.compile('Memorize through this reply', re.I))
                 expect(dialog).to_be_visible(timeout=12000)
@@ -96,7 +101,24 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
                 checkpoint('browser-published-source')
                 deadline = time.monotonic() + 25
                 while time.monotonic() < deadline:
-                    if collect().get('chats', {}).get('source', {}).get('published'):
+                    diagnostic['memorize_readback'] = 'collection-started'
+                    observed = collect()
+                    saved = observed['chats'].get('source', {})
+                    diagnostic['memorize_readback'] = {
+                        'source_observed': bool(saved), 'record': bool(saved.get('record')),
+                        'published': bool(saved.get('published')),
+                        'reflection_requests': sum(r.get('kind') == 'reflection' for r in observed['fixture']),
+                    }
+                    for label, text in (
+                        ('saved', 'Memory saved through this reply.'),
+                        ('cancelled', 'Memorizing cancelled. Existing memory is unchanged.'),
+                        ('not_verified', 'Memory save was not verified'),
+                        ('storage_unavailable', 'storage is unavailable'),
+                        ('running', 'Memorizing…'),
+                    ):
+                        if source.get_by_text(text, exact=False).first.is_visible():
+                            diagnostic['memorize_feedback'] = label
+                    if saved.get('published'):
                         break
                     time.sleep(0.5)
                 else:

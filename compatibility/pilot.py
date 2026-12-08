@@ -127,6 +127,18 @@ def evaluate_upgrade(before, after):
     return status, 'native-synthetic-recreate-retain-recall' if status == 'tested/pass' else check
 
 
+def source_comparison(before, after):
+    expected = before['chats']['source']
+    source = after['chats'].get('source')
+    fields = ('chat', 'reply', 'folder', 'completed', 'reflectionHash',
+              'record', 'published', 'at', 'memorySources')
+    return {'source_observed': source is not None,
+            'changed_fields': [key for key in fields if (source or {}).get(key) != expected.get(key)],
+            'published': bool(source and source.get('published')),
+            'provenance_record': bool(source and source.get('record')),
+            'provider_recall_count': sum(r.get('hasCompassRecall') is True for r in after['fixture'])}
+
+
 class Docker:
     def __init__(self, config, project, manifest):
         # Empty credential store, fixed local context, no inherited DOCKER/COMPOSE settings.
@@ -277,9 +289,23 @@ def run(output, ui, adapter, *, starting=None, local_adapter_id=None):
                     else:
                         base = ui_url(after['ui'], project)
                         upgrade_diagnostic = report['upgrade_browser_diagnostic'] = {}
+                        if local_adapter_id:
+                            step = 'read-post-upgrade-before-chat'
+                            comparisons = report['source_comparisons'] = {}
+                            comparisons['before_chat'] = source_comparison(evidence, docker.inside('collect-upgrade'))
+
+                            def upgrade_checkpoint(name):
+                                checkpoint(name)
+                                if name == 'browser-recall-model':
+                                    comparisons['after_ordinary_chat'] = source_comparison(
+                                        evidence, docker.inside('collect-upgrade'))
+                        else:
+                            upgrade_checkpoint = checkpoint
                         upgraded = check(base, UPGRADE_PROMPTS, PASSWORD,
-                            lambda: docker.inside('collect-upgrade'), checkpoint, upgrade_diagnostic,
+                            lambda: docker.inside('collect-upgrade'), upgrade_checkpoint, upgrade_diagnostic,
                             retained_folder=evidence['chats']['source']['folder'])
+                        if local_adapter_id:
+                            comparisons['after_recall_chat'] = source_comparison(evidence, upgraded)
                         (output/'upgrade-evidence.json').write_text(json.dumps(upgraded, indent=2) + '\n')
                         status, check_name = evaluate_upgrade(evidence, upgraded)
                         report.update(status=status, check=check_name, upgrade=status)
