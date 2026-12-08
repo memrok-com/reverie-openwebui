@@ -4,7 +4,7 @@ import hashlib
 import json
 import sys
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 from compatibility import inside, pilot
 
@@ -25,6 +25,43 @@ def evidence():
 
 
 class PilotTests(unittest.TestCase):
+    def test_collector_reads_normalized_chat_history_through_owner_api(self):
+        history = {'messages': {
+            'u': {'id': 'u', 'role': 'user', 'content': inside.PROMPTS['source']},
+            'a': {'id': 'a', 'role': 'assistant', 'parentId': 'u', 'done': True, 'content': 'Fixture reply'},
+        }}
+        response = {'id': 'chat', 'user_id': 'player', 'folder_id': 'folder', 'chat': {'history': history}}
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.execute.side_effect = [[('chat', 'a', '{"at":42}')], [('chat', 'a')]]
+
+        def open_provenance(filename, *, uri):
+            self.assertEqual(filename, 'file:/app/backend/data/reverie.sqlite?mode=ro')
+            self.assertTrue(uri)
+            return connection
+
+        fixture = MagicMock()
+        fixture.__enter__.return_value.read.return_value = b'[]'
+        with patch.object(inside, 'api', side_effect=[
+                {'id': 'player', 'role': 'user', 'token': 'synthetic'}, [{'id': 'chat'}], response]) as request, \
+                patch.object(inside.sqlite3, 'connect', side_effect=open_provenance), \
+                patch.object(inside, 'urlopen', return_value=fixture):
+            source = inside.collect()['chats']['source']
+        self.assertEqual(request.call_args_list[1:], [
+            call('/api/v1/chats/?page=1&include_folders=true&include_pinned=true', token='synthetic'),
+            call('/api/v1/chats/chat', token='synthetic'),
+        ])
+        self.assertEqual((source['chat'], source['reply'], source['folder']), ('chat', 'a', 'folder'))
+        self.assertTrue(source['completed'] and source['record'] and source['published'])
+
+    def test_collector_rejects_chat_identity_mismatch_before_provenance_read(self):
+        with patch.object(inside, 'api', side_effect=[
+                {'id': 'player', 'role': 'user', 'token': 'synthetic'}, [{'id': 'chat'}],
+                {'id': 'chat', 'user_id': 'other'}]), patch.object(inside.sqlite3, 'connect') as connect:
+            with self.assertRaisesRegex(ValueError, 'synthetic-chat-identity'):
+                inside.collect()
+        connect.assert_not_called()
+
     def test_bootstrap_grants_player_read_on_stock_base_model_before_install(self):
         installer = Mock()
         installer.bundle.return_value = {'open_webui': '0.13.4'}

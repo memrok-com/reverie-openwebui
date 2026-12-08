@@ -4,6 +4,7 @@ import hashlib
 import sqlite3
 import sys
 from urllib.error import HTTPError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 PASSWORD = 'Synthetic-Pilot-Only-9384!'
@@ -113,28 +114,40 @@ def native_state():
 def collect(prompts=PROMPTS):
     """Read native saved replies and adapter provenance; emit only IDs and booleans."""
     result = {'chats': {}}
-    with sqlite3.connect('file:/app/backend/data/webui.db?mode=ro', uri=True) as db:
-        owner = db.execute('SELECT id FROM user WHERE email=?', ('player@pilot.invalid',)).fetchone()[0]
-        for chat_id, folder_id, raw in db.execute('SELECT id,folder_id,chat FROM chat WHERE user_id=?', (owner,)):
-            messages = json.loads(raw).get('history', {}).get('messages', {})
-            for key, prompt in prompts.items():
-                for message in messages.values():
-                    if message.get('role') != 'user' or message.get('content') != prompt:
-                        continue
-                    replies = [m for m in messages.values() if m.get('parentId') == message.get('id')
-                               and m.get('role') == 'assistant' and m.get('done') is True
-                               and not m.get('error') and m.get('content')]
-                    if len(replies) != 1 or key in result['chats']:
-                        raise ValueError('ambiguous synthetic branch')
-                    result['chats'][key] = {'chat': chat_id, 'reply': replies[0]['id'],
-                        'folder': folder_id, 'completed': True}
-                    if key == 'source':
-                        # The released formation protocol supplies model-local aliases.
-                        reflected = [{'id': 'm1', 'role': 'user', 'text': prompt, 'speaker': 'player'},
-                                     {'id': 'm2', 'role': 'assistant', 'text': replies[0]['content'],
-                                      'speaker': 'companion'}]
-                        result['chats'][key]['reflectionHash'] = hashlib.sha256(
-                            json.dumps(reflected, sort_keys=True).encode()).hexdigest()
+    # Open WebUI 0.14 stores messages separately from the chat row. The chat
+    # detail API reconstructs the history on both versions.
+    player = api('/api/v1/auths/signin', {'email': 'player@pilot.invalid', 'password': PASSWORD})
+    if player['role'] != 'user':
+        raise ValueError('synthetic-player-role')
+    token = player['token']
+    rows = api('/api/v1/chats/?page=1&include_folders=true&include_pinned=true', token=token)
+    if not isinstance(rows, list) or len(rows) > 10 or len({row['id'] for row in rows}) != len(rows):
+        raise ValueError('unexpected-synthetic-chat-inventory')
+    for row in rows:
+        chat_id = row['id']
+        chat = api('/api/v1/chats/' + quote(chat_id, safe=''), token=token)
+        if chat['id'] != chat_id or chat['user_id'] != player['id']:
+            raise ValueError('synthetic-chat-identity')
+        folder_id = chat['folder_id']
+        messages = chat['chat']['history']['messages']
+        for key, prompt in prompts.items():
+            for message in messages.values():
+                if message.get('role') != 'user' or message.get('content') != prompt:
+                    continue
+                replies = [m for m in messages.values() if m.get('parentId') == message.get('id')
+                           and m.get('role') == 'assistant' and m.get('done') is True
+                           and not m.get('error') and m.get('content')]
+                if len(replies) != 1 or key in result['chats']:
+                    raise ValueError('ambiguous synthetic branch')
+                result['chats'][key] = {'chat': chat_id, 'reply': replies[0]['id'],
+                    'folder': folder_id, 'completed': True}
+                if key == 'source':
+                    # The released formation protocol supplies model-local aliases.
+                    reflected = [{'id': 'm1', 'role': 'user', 'text': prompt, 'speaker': 'player'},
+                                 {'id': 'm2', 'role': 'assistant', 'text': replies[0]['content'],
+                                  'speaker': 'companion'}]
+                    result['chats'][key]['reflectionHash'] = hashlib.sha256(
+                        json.dumps(reflected, sort_keys=True).encode()).hexdigest()
     # A missing provenance database is missing evidence, never an empty success.
     with sqlite3.connect('file:/app/backend/data/reverie.sqlite?mode=ro', uri=True) as db:
         records = {(c, r): json.loads(v) for c, r, v in db.execute(
