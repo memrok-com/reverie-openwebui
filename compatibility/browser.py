@@ -80,6 +80,8 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
                 expect(picker).to_be_visible()
             checkpoint('browser-ordinary-turn')
             turn(ordinary, prompts['ordinary'], phase='browser-ordinary')
+            ordinary.close()
+            source = None
             if retained_folder is None:
                 checkpoint('browser-folder-model')
                 source = context.new_page()
@@ -123,23 +125,28 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
                     time.sleep(0.5)
                 else:
                     raise RuntimeError('synthetic-source-not-published')
-            checkpoint('browser-recall-model')
-            later = context.new_page()
+            phase = 'browser-recall-page'
+            checkpoint(phase)
+            later = None
             failed_requests = []
-            later.on('requestfailed', lambda request: failed_requests.append(request.resource_type)
-                     if request.url.startswith(base + '/') and len(failed_requests) < 20 else None)
-            phase = 'navigate'
             try:
+                # Return from the saved source to the same folder, without opening a third tab.
+                later = source if source is not None else context.new_page()
+                later.on('requestfailed', lambda request: failed_requests.append(request.resource_type)
+                         if request.url.startswith(base + '/') and len(failed_requests) < 20 else None)
+                phase = 'browser-recall-navigation'
+                checkpoint(phase)
                 later.goto(path, wait_until='commit', timeout=20000)
-                phase = 'wait-for-folder-model'
+                phase = 'browser-recall-model'
+                checkpoint(phase)
                 # The editor may render before the saved folder's model wins.
                 expect(later.get_by_role('button', name='Selected model: Reverie Companion')).to_be_visible(timeout=18000)
             except (AssertionError, BrowserError) as error:
                 diagnostic['recall_start'] = {
                     'phase': phase, 'error_type': type(error).__name__,
-                    'on_folder_route': later.url == path,
+                    'on_folder_route': later is not None and later.url == path,
                     'failed_request_types': failed_requests,
-                    'same_origin': later.url.startswith(base + '/'),
+                    'same_origin': later is not None and later.url.startswith(base + '/'),
                     'net_aborted': 'ERR_ABORTED' in str(error),
                     'net_changed': 'ERR_NETWORK_CHANGED' in str(error),
                 }

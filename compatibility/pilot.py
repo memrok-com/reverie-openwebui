@@ -152,7 +152,9 @@ class Docker:
         if process.returncode:
             allowed = {'tar-no-space': b'No space left on device', 'tar-changed': b'file changed as we read it',
                        'container-executable': b'executable file not found', 'command-missing': b'not found',
-                       'permission-denied': b'Permission denied', 'no-volume': b'no such volume'}
+                       'permission-denied': b'Permission denied', 'no-volume': b'no such volume',
+                       'mount-rejected': b'invalid mount config', 'image-unavailable': b'No such image',
+                       'archive-stdout': b'Cannot write', 'archive-error': b'tar:'}
             code = next((name for name, marker in allowed.items() if marker in process.stderr), 'docker-command-failed')
             raise RuntimeError(code)
         return process.stdout
@@ -207,14 +209,15 @@ def ready_package(docker):
     return hashlib.sha256(package).hexdigest()
 
 
-def snapshot_volume(docker, project, name, archive=None):
+def snapshot_volume(docker, project, name, helper, archive=None):
     volume = f'{project}_{name}'
     details = json.loads(docker.run(['volume', 'inspect', volume]))[0]
     if details['Name'] != volume or details['Labels'].get('com.docker.compose.project') != project:
         raise RuntimeError('unexpected-snapshot-volume')
-    mount = f'type=volume,source={volume},destination=/snapshot'
+    mount = f'type=volume,source={volume},destination=/snapshot,volume-nocopy'
     args = ['run', '--rm', '--network', 'none', '--read-only', '--user', '0:0',
-            '--mount', mount + (',readonly' if archive is None else ''), '--entrypoint', 'tar', UI,
+            '--pull', 'never', '--memory', '128m', '--pids-limit', '32',
+            '--mount', mount + (',readonly' if archive is None else ''), '--entrypoint', '/bin/tar', helper,
             '--numeric-owner', '-C', '/snapshot']
     if archive is not None:
         args.insert(1, '-i')
@@ -301,7 +304,7 @@ def run(output, ui, adapter, *, starting=None, local_adapter_id=None):
                         archives = {}
                         for name in ('ui_data', 'engine_data'):
                             step = 'checkpoint-copy-' + name
-                            archives[name] = snapshot_volume(docker, project, name)
+                            archives[name] = snapshot_volume(docker, project, name, initial[1])
                     step = 'recreate-exact-pair-with-retained-volumes'
                     manifest.write_text(json.dumps(compose(ui, adapter), indent=2) + '\n')
                     docker.compose(['up', '-d', '--pull', 'never', '--force-recreate',
@@ -349,7 +352,7 @@ def run(output, ui, adapter, *, starting=None, local_adapter_id=None):
                             manifest.write_text(json.dumps(compose(*initial), indent=2) + '\n')
                             docker.compose(['up', '--no-start', '--pull', 'never', '--no-deps', 'ui', 'adapter'])
                             for name, archive in archives.items():
-                                snapshot_volume(docker, project, name, archive)
+                                snapshot_volume(docker, project, name, initial[1], archive)
                             docker.compose(['start', 'ui', 'adapter'])
                             restored = inspect_pair(docker, project, initial, report['images'])
                             if restored['fixture']['Id'] != before['fixture']['Id']:
@@ -381,7 +384,8 @@ def run(output, ui, adapter, *, starting=None, local_adapter_id=None):
                 report['diagnostic_error_type'] = type(error).__name__
                 if (type(error) is RuntimeError and str(error) in {
                         'tar-no-space', 'tar-changed', 'container-executable', 'command-missing',
-                        'permission-denied', 'no-volume', 'docker-command-failed',
+                        'permission-denied', 'no-volume', 'docker-command-failed', 'mount-rejected',
+                        'image-unavailable', 'archive-stdout', 'archive-error',
                         'snapshot-writer-still-running', 'unexpected-snapshot-volume'}):
                     report['diagnostic_error_code'] = str(error)
         finally:
