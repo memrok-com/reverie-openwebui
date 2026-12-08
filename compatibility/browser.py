@@ -125,10 +125,24 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
                     raise RuntimeError('synthetic-source-not-published')
             checkpoint('browser-recall-model')
             later = context.new_page()
+            failed_requests = []
+            later.on('requestfailed', lambda request: failed_requests.append(request.resource_type)
+                     if request.url.startswith(base + '/') and len(failed_requests) < 20 else None)
             later.goto(path, wait_until='domcontentloaded')
             # The editor may render before the saved folder's model wins over
             # the ordinary chat's last selected model in a new browser session.
-            expect(later.get_by_role('button', name='Selected model: Reverie Companion')).to_be_visible(timeout=18000)
+            try:
+                expect(later.get_by_role('button', name='Selected model: Reverie Companion')).to_be_visible(timeout=18000)
+            except AssertionError:
+                diagnostic['recall_start'] = {
+                    'on_folder_route': later.url == path,
+                    'editor': later.locator('#chat-input').is_visible(),
+                    'ordinary_model_selected': later.get_by_role('button', name='Selected model: synthetic-companion').is_visible(),
+                    'model_selector': later.locator('#model-selector-model-button').is_visible(),
+                    'failed_request_types': failed_requests,
+                    'same_origin': later.url.startswith(base + '/'),
+                }
+                raise
             turn(later, prompts['later'], RECALL_DATE if retained_folder is None else UPGRADE_RECALL_DATE,
                  phase='browser-recall')
             checkpoint('browser-recall-inspector')

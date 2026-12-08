@@ -52,11 +52,12 @@ def main(root):
     ok = True
     for phase, starting in (('fresh', None), ('upgrade', (UI, RELEASED))):
         result = run(root / phase, TARGET, LOCAL, starting=starting, local_adapter_id=image_id)
-        verdict = {k: result.get(k) for k in ('status', 'check', 'upgrade', 'cleanup')}
+        verdict = {k: result.get(k) for k in ('status', 'check', 'upgrade', 'restore', 'cleanup')}
         print(phase, json.dumps(verdict), flush=True)
         ok &= (result['status'] == 'tested/pass'
                and result['cleanup'] == 'scoped-compose-down-completed'
-               and result['upgrade'] == ('tested/pass' if starting else 'not-tested'))
+               and result['upgrade'] == ('tested/pass' if starting else 'not-tested')
+               and (starting is None or result.get('restore', {}).get('status') == 'tested/pass'))
     return 0 if ok else 1
 
 

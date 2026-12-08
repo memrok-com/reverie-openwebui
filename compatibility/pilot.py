@@ -203,6 +203,22 @@ def ready_package(docker):
     return hashlib.sha256(package).hexdigest()
 
 
+def snapshot_volume(docker, project, name, archive=None):
+    volume = f'{project}_{name}'
+    details = json.loads(docker.run(['volume', 'inspect', volume]))[0]
+    if details['Name'] != volume or details['Labels'].get('com.docker.compose.project') != project:
+        raise RuntimeError('unexpected-snapshot-volume')
+    mount = f'type=volume,source={volume},destination=/snapshot'
+    args = ['run', '--rm', '--network', 'none', '--read-only', '--user', '0:0',
+            '--mount', mount + (',readonly' if archive is None else ''), '--entrypoint', 'tar', UI,
+            '--numeric-owner', '-C', '/snapshot']
+    if archive is not None:
+        args.insert(1, '-i')
+        docker.run([*args, '-xpf', '-'], data=archive)
+    else:
+        return docker.run([*args, '-cpf', '-'])
+
+
 def run(output, ui, adapter, *, starting=None, local_adapter_id=None):
     """Use isolated synthetic volumes; an upgrade never runs the clean installer twice."""
     output.mkdir(parents=True, exist_ok=False)
@@ -271,6 +287,15 @@ def run(output, ui, adapter, *, starting=None, local_adapter_id=None):
                     native = docker.inside('native-state')
                     if native.get('status') != 'ready':
                         raise RuntimeError('starting-native-state-not-verified')
+                    archives = None
+                    if local_adapter_id:
+                        step = 'checkpoint-stopped-synthetic-volumes'
+                        docker.compose(['stop', 'ui', 'adapter'])
+                        for service in ('ui', 'adapter'):
+                            if json.loads(docker.run(['inspect', before[service]['Id']]))[0]['State']['Running']:
+                                raise RuntimeError('snapshot-writer-still-running')
+                        archives = {name: snapshot_volume(docker, project, name)
+                                    for name in ('ui_data', 'engine_data')}
                     step = 'recreate-exact-pair-with-retained-volumes'
                     manifest.write_text(json.dumps(compose(ui, adapter), indent=2) + '\n')
                     docker.compose(['up', '-d', '--pull', 'never', '--force-recreate',
@@ -309,6 +334,38 @@ def run(output, ui, adapter, *, starting=None, local_adapter_id=None):
                         (output/'upgrade-evidence.json').write_text(json.dumps(upgraded, indent=2) + '\n')
                         status, check_name = evaluate_upgrade(evidence, upgraded)
                         report.update(status=status, check=check_name, upgrade=status)
+                        if archives is not None and status == 'tested/pass':
+                            step = 'restore-original-pair-from-synthetic-checkpoint'
+                            from .inside import RESTORE_PROMPTS
+
+                            docker.compose(['rm', '--stop', '--force', 'ui', 'adapter'])
+                            docker.run(['volume', 'rm', *(f'{project}_{name}' for name in archives)])
+                            manifest.write_text(json.dumps(compose(*initial), indent=2) + '\n')
+                            docker.compose(['up', '--no-start', '--pull', 'never', '--no-deps', 'ui', 'adapter'])
+                            for name, archive in archives.items():
+                                snapshot_volume(docker, project, name, archive)
+                            docker.compose(['start', 'ui', 'adapter'])
+                            restored = inspect_pair(docker, project, initial, report['images'])
+                            if restored['fixture']['Id'] != before['fixture']['Id']:
+                                raise RuntimeError('restore-replaced-provider-fixture')
+                            if ready_package(docker) != report['package_sha256']:
+                                raise RuntimeError('restored-package-changed')
+                            step = 'restored-native-and-chat-state'
+                            if (docker.inside('native-state') != native
+                                    or docker.inside('collect')['chats'] != evidence['chats']
+                                    or set(docker.inside('collect-upgrade')['chats']) != {'source'}):
+                                raise RuntimeError('pre-upgrade-state-not-restored')
+                            step = 'restored-recall'
+                            report['restore_browser_diagnostic'] = {}
+                            recovered = check(ui_url(restored['ui'], project), RESTORE_PROMPTS,
+                                PASSWORD, lambda: docker.inside('collect-restore'),
+                                lambda name: checkpoint('restore-' + name), report['restore_browser_diagnostic'],
+                                retained_folder=evidence['chats']['source']['folder'])
+                            if recovered['chats'].get('source') != evidence['chats']['source']:
+                                raise RuntimeError('restored-source-changed')
+                            recovery_status, recovery_check = evaluate(
+                                recovered, RESTORE_PROMPTS, recall_date=UPGRADE_RECALL_DATE)
+                            report['restore'] = {'status': recovery_status, 'check': recovery_check}
         except KeyboardInterrupt:
             report.update(status='indeterminate', check='interrupted')
         except Exception:
