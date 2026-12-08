@@ -176,8 +176,22 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
                                               'on_folder_route': later.url == path}
                 phase = 'browser-recall-model'
                 checkpoint(phase)
+                # Compare the same ordinary account's API state with its new page.
+                # Keep only booleans; never log model lists or the browser session.
+                reopen = diagnostic['recall_start']
+                models = api('/api/models', token=token)['data']
+                folder = api('/api/v1/folders/' + folder_id, token=token)
+                reopen.update(player_preset_visible=any(m.get('id') == 'reverie-companion' for m in models),
+                              folder_default_retained=folder.get('data', {}).get('model_ids') == ['reverie-companion'])
                 # The editor may render before the saved folder's model wins.
-                expect(later.get_by_role('button', name='Selected model: Reverie Companion')).to_be_visible(timeout=18000)
+                preset = later.get_by_role('button', name='Selected model: Reverie Companion')
+                try:
+                    preset.wait_for(state='visible', timeout=18000)
+                finally:
+                    reopen.update(preset_controls=preset.count(),
+                                  ordinary_controls=later.get_by_role('button', name='Selected model: synthetic-companion').count(),
+                                  visible_editor_count=later.locator('#chat-input:visible').count(),
+                                  failed_same_origin_requests=len(failed_requests))
             except (AssertionError, BrowserError) as error:
                 diagnostic.setdefault('recall_start', {}).update({
                     'phase': phase, 'error_type': type(error).__name__,
