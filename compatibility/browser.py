@@ -61,10 +61,14 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
     with sync_playwright() as automation:
         browser = automation.chromium.launch()
         try:
-            context = browser.new_context(viewport={'width': 1200, 'height': 900}, service_workers='block')
-            context.set_default_timeout(8000)
-            context.route('**/*', lambda route: route.continue_() if route.request.url.startswith(base + '/') else route.abort())
-            context.add_init_script(f'if (location.origin === {json.dumps(base)}) localStorage.setItem("token", {json.dumps(token)});')
+            def open_context():
+                session = browser.new_context(viewport={'width': 1200, 'height': 900}, service_workers='block')
+                session.set_default_timeout(8000)
+                session.route('**/*', lambda route: route.continue_() if route.request.url.startswith(base + '/') else route.abort())
+                session.add_init_script(f'if (location.origin === {json.dumps(base)}) localStorage.setItem("token", {json.dumps(token)});')
+                return session
+
+            context = open_context()
             path = base + '/folders/' + folder_id
             checkpoint('browser-open-home')
             ordinary = context.new_page()
@@ -130,26 +134,37 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
             later = None
             failed_requests = []
             try:
-                # Return from the saved source to the same folder, without opening a third tab.
-                later = source if source is not None else context.new_page()
+                # Recall must survive a fresh browser session as well as a fresh chat.
+                if source is not None:
+                    context.close()
+                    context = open_context()
+                later = context.new_page()
                 later.on('requestfailed', lambda request: failed_requests.append(request.resource_type)
                          if request.url.startswith(base + '/') and len(failed_requests) < 20 else None)
                 phase = 'browser-recall-navigation'
                 checkpoint(phase)
-                later.goto(path, wait_until='commit', timeout=20000)
+                document = later.goto(path, wait_until='domcontentloaded', timeout=20000)
+                diagnostic['recall_start'] = {'document_ok': document is not None and document.ok,
+                                              'on_folder_route': later.url == path}
                 phase = 'browser-recall-model'
                 checkpoint(phase)
                 # The editor may render before the saved folder's model wins.
                 expect(later.get_by_role('button', name='Selected model: Reverie Companion')).to_be_visible(timeout=18000)
             except (AssertionError, BrowserError) as error:
-                diagnostic['recall_start'] = {
+                diagnostic.setdefault('recall_start', {}).update({
                     'phase': phase, 'error_type': type(error).__name__,
                     'on_folder_route': later is not None and later.url == path,
                     'failed_request_types': failed_requests,
                     'same_origin': later is not None and later.url.startswith(base + '/'),
                     'net_aborted': 'ERR_ABORTED' in str(error),
                     'net_changed': 'ERR_NETWORK_CHANGED' in str(error),
-                }
+                })
+                if later is not None and not later.is_closed():
+                    diagnostic['recall_start'].update(
+                        editor_count=later.locator('#chat-input:visible').count(),
+                        named_model_count=later.get_by_role('button', name='Selected model: Reverie Companion').count(),
+                        ordinary_model_count=later.get_by_role('button', name='Selected model: synthetic-companion').count(),
+                    )
                 raise
             turn(later, prompts['later'], RECALL_DATE if retained_folder is None else UPGRADE_RECALL_DATE,
                  phase='browser-recall')

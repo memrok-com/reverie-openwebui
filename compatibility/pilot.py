@@ -209,25 +209,9 @@ def ready_package(docker):
     return hashlib.sha256(package).hexdigest()
 
 
-def snapshot_volume(docker, project, name, helper, archive=None):
-    volume = f'{project}_{name}'
-    details = json.loads(docker.run(['volume', 'inspect', volume]))[0]
-    if details['Name'] != volume or details['Labels'].get('com.docker.compose.project') != project:
-        raise RuntimeError('unexpected-snapshot-volume')
-    mount = f'type=volume,source={volume},destination=/snapshot,volume-nocopy'
-    args = ['run', '--rm', '--network', 'none', '--read-only', '--user', '0:0',
-            '--pull', 'never', '--memory', '128m', '--pids-limit', '32',
-            '--mount', mount + (',readonly' if archive is None else ''), '--entrypoint', '/bin/tar', helper,
-            '--numeric-owner', '-C', '/snapshot']
-    if archive is not None:
-        args.insert(1, '-i')
-        docker.run([*args, '-xpf', '-'], data=archive)
-    else:
-        return docker.run([*args, '-cpf', '-'])
-
-
 def run(output, ui, adapter, *, starting=None, local_adapter_id=None):
     """Use isolated synthetic volumes; an upgrade never runs the clean installer twice."""
+    from contextlib import ExitStack
     output.mkdir(parents=True, exist_ok=False)
     output = output.resolve()
     project = 'reverie-pilot-' + uuid.uuid4().hex
@@ -247,7 +231,7 @@ def run(output, ui, adapter, *, starting=None, local_adapter_id=None):
         nonlocal step
         step = name
 
-    with tempfile.TemporaryDirectory(prefix='reverie-pilot-docker-') as config:
+    with tempfile.TemporaryDirectory(prefix='reverie-pilot-docker-') as config, ExitStack() as resources:
         docker = Docker(Path(config), project, manifest)
         try:
             # Refuse any pre-existing project resources, including stopped containers.
@@ -296,15 +280,8 @@ def run(output, ui, adapter, *, starting=None, local_adapter_id=None):
                         raise RuntimeError('starting-native-state-not-verified')
                     archives = None
                     if local_adapter_id:
-                        step = 'checkpoint-stop-synthetic-writers'
-                        docker.compose(['stop', 'ui', 'adapter'])
-                        for service in ('ui', 'adapter'):
-                            if json.loads(docker.run(['inspect', before[service]['Id']]))[0]['State']['Running']:
-                                raise RuntimeError('snapshot-writer-still-running')
-                        archives = {}
-                        for name in ('ui_data', 'engine_data'):
-                            step = 'checkpoint-copy-' + name
-                            archives[name] = snapshot_volume(docker, project, name, initial[1])
+                        from .recovery import checkpoint as archive_checkpoint
+                        archives = resources.enter_context(archive_checkpoint(docker, project, before, initial[1], checkpoint))
                     step = 'recreate-exact-pair-with-retained-volumes'
                     manifest.write_text(json.dumps(compose(ui, adapter), indent=2) + '\n')
                     docker.compose(['up', '-d', '--pull', 'never', '--force-recreate',
@@ -344,16 +321,11 @@ def run(output, ui, adapter, *, starting=None, local_adapter_id=None):
                         status, check_name = evaluate_upgrade(evidence, upgraded)
                         report.update(status=status, check=check_name, upgrade=status)
                         if archives is not None and status == 'tested/pass':
-                            step = 'restore-original-pair-from-synthetic-checkpoint'
                             from .inside import RESTORE_PROMPTS
-
-                            docker.compose(['rm', '--stop', '--force', 'ui', 'adapter'])
-                            docker.run(['volume', 'rm', *(f'{project}_{name}' for name in archives)])
-                            manifest.write_text(json.dumps(compose(*initial), indent=2) + '\n')
-                            docker.compose(['up', '--no-start', '--pull', 'never', '--no-deps', 'ui', 'adapter'])
-                            for name, archive in archives.items():
-                                snapshot_volume(docker, project, name, initial[1], archive)
-                            docker.compose(['start', 'ui', 'adapter'])
+                            from .recovery import restore
+                            restore(docker, project, after, initial[1], archives,
+                                    lambda: manifest.write_text(json.dumps(compose(*initial)) + '\n'), checkpoint)
+                            step = 'restored-image-and-package-identity'
                             restored = inspect_pair(docker, project, initial, report['images'])
                             if restored['fixture']['Id'] != before['fixture']['Id']:
                                 raise RuntimeError('restore-replaced-provider-fixture')
