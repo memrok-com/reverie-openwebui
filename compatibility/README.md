@@ -46,6 +46,35 @@ Success requires a validated pilot result with pinned image identities, ready bo
 
 No-input manual dispatches, PR fixtures, opt-in scheduled discovery, and legacy proof artifacts and issue intake retain their existing behavior. Report artifacts are separate from legacy `compatibility-proof-<attempt>` artifacts and are never issue-writing proof.
 
+## Qualify an update for a Git-managed stack
+
+Use this path to decide whether to promote new image digests together, not the
+fresh-install-only discovery report. In **Open WebUI compatibility probe**
+(`compatibility.yml`), dispatch from `main` with `from_ui` and `from_adapter`
+(the two currently deployed digests) and `to_ui` and `to_adapter` (the two
+proposed digests). Supply all four as full lowercase `sha256:…` digests, in the
+fixed Open WebUI and Reverie GHCR repositories. Leave the legacy `ui_digest`
+and `correlation` fields blank. No GitHub write jobs or deployment run in this mode.
+
+The Linux amd64 job checks a fresh install of the proposed pair, then verifies
+that a seeded installation from the starting pair can be recreated with the new
+images and both volumes retained. It reads back the existing accounts, native
+Functions and preset without updating them, and checks that a new dated chat
+can recall the original saved scene while ordinary chat remains isolated. The
+receipt `compatibility-qualification-<attempt>/qualification.json` is written
+only after both journeys and cleanup pass. Identical inputs are a baseline
+recreation check, not evidence for a new version. Branch runs are review evidence
+only; for a pin change link the exact successful `main` run and attempt and check
+that both pairs in the receipt match the old and new stack definitions.
+
+A candidate whose expected native bundle differs from the installed bundle
+needs a separately reviewed migration. This job does not overwrite Functions or
+prove rollback of database migrations. Check the actual installed bundle and
+recall on the target stack, and preserve a restorable checkpoint of both data
+volumes before deploying. Only a reviewed Git change in the deployment repository
+can promote a pair; the discovery probe, qualification and adapter release do
+not deploy it.
+
 ## Confirmed-pair intake
 
 - Scheduled discovery and issue writing are opt-in (`REVERIE_COMPAT_ARMED`). An incompatible pair needs two matching observations from fresh projects and a passing pinned control with the same adapter image and installer package. An indeterminate result fails the job without filing. If the reported version is not `0.13.4`, the probe stops at the released installer's version gate, before installation. That outcome does not tell us whether the adapter would work if the gate were lifted.

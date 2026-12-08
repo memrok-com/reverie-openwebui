@@ -27,6 +27,7 @@ def evidence():
 class PilotTests(unittest.TestCase):
     def test_bootstrap_grants_player_read_on_stock_base_model_before_install(self):
         installer = Mock()
+        installer.bundle.return_value = {'open_webui': '0.13.4'}
         timeline = Mock()
         timeline.attach_mock(installer.apply, 'install')
         timeline.api.side_effect = [

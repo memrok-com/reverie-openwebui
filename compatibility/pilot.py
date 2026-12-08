@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Report-only released-artifact compatibility pilot. Docker runs only on explicit invocation."""
 import argparse
+from datetime import datetime, timezone
 import hashlib
 from ipaddress import IPv4Address, IPv4Network
 import json
@@ -14,9 +15,9 @@ import time
 import uuid
 
 if __package__:
-    from .inside import PROMPTS, PASSWORD
+    from .inside import PROMPTS, UPGRADE_PROMPTS, PASSWORD, SOURCE_DATE, RECALL_DATE, UPGRADE_RECALL_DATE
 else:
-    from inside import PROMPTS, PASSWORD
+    from inside import PROMPTS, UPGRADE_PROMPTS, PASSWORD, SOURCE_DATE, RECALL_DATE, UPGRADE_RECALL_DATE
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = 'ghcr.io/open-webui/open-webui@sha256:d6c085678f7e3f474aa2a92ac9831cb68759dcfd951de250ebbb37dac5cd0255'
@@ -24,7 +25,14 @@ ADAPTER = 'ghcr.io/memrok-com/reverie-openwebui@sha256:58932d1336f75614a63ac06b4
 TOKEN = 'synthetic-only-pilot-never-use-in-production-00000000'
 
 
-def compose(ui=UI):
+def image_pair(ui_digest, adapter_digest):
+    for digest in (ui_digest, adapter_digest):
+        if not re.fullmatch(r'sha256:[a-f0-9]{64}', digest):
+            raise ValueError('each image requires a full lowercase sha256 digest')
+    return (UI.split('@')[0] + '@' + ui_digest, ADAPTER.split('@')[0] + '@' + adapter_digest)
+
+
+def compose(ui=UI, adapter=ADAPTER):
     """No inherited Compose configuration, host credentials, or production volumes."""
     guard = {'networks': ['private'], 'cap_drop': ['ALL'],
              'security_opt': ['no-new-privileges:true'], 'pids_limit': 256}
@@ -49,7 +57,7 @@ def compose(ui=UI):
                 {'type': 'bind', 'source': str(ROOT/'compatibility/inside.py'),
                  'target': '/pilot/inside.py', 'read_only': True}],
             'depends_on': ['adapter', 'fixture']},
-        'adapter': {**guard, 'image': ADAPTER, 'platform': 'linux/amd64', 'pull_policy': 'never',
+        'adapter': {**guard, 'image': adapter, 'platform': 'linux/amd64', 'pull_policy': 'never',
             'user': '10001:10001', 'read_only': True, 'mem_limit': '256m',
             'environment': {'REVERIE_ADAPTER_TOKEN': TOKEN}, 'volumes': ['engine_data:/data']},
         'fixture': {**guard, 'image': UI, 'platform': 'linux/amd64', 'pull_policy': 'never',
@@ -72,10 +80,10 @@ def ui_url(metadata, project):
     return f'http://{address}:8080'
 
 
-def evaluate(evidence):
+def evaluate(evidence, prompts=PROMPTS, *, recall_date=RECALL_DATE):
     """Pass requires independent persisted completion, publication and provider evidence."""
     chats = evidence.get('chats', {})
-    if set(chats) != set(PROMPTS) or any(not c.get('completed') for c in chats.values()):
+    if set(chats) != set(prompts) or any(not c.get('completed') for c in chats.values()):
         return 'indeterminate', 'missing-completed-native-chats'
     ordinary, source, later = (chats[k] for k in ('ordinary', 'source', 'later'))
     if len({c['chat'] for c in chats.values()}) != 3:
@@ -83,7 +91,7 @@ def evaluate(evidence):
     if not source.get('published') or not source.get('record') or not later.get('record'):
         return 'indeterminate', 'missing-publication-or-provenance'
     replies = {e.get('promptHash'): e for e in evidence.get('fixture', []) if e.get('kind') == 'reply'}
-    observed = [replies.get(hashlib.sha256(PROMPTS[k].encode()).hexdigest()) for k in PROMPTS]
+    observed = [replies.get(hashlib.sha256(prompts[k].encode()).hexdigest()) for k in ('ordinary', 'source', 'later')]
     reflections = [e for e in evidence.get('fixture', []) if e.get('kind') == 'reflection']
     if not all(observed) or not reflections:
         return 'indeterminate', 'missing-provider-evidence'
@@ -93,8 +101,11 @@ def evaluate(evidence):
         return 'indeterminate', 'reflection-not-bound-to-saved-source'
     if ordinary.get('folder') or ordinary.get('record') or observed[0].get('hasCompassRecall'):
         return 'incompatible', 'ordinary-chat-isolation'
+    def midnight(day):
+        return int(datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp()) * 1000
+
     if (not source.get('folder') or source['folder'] != later.get('folder')
-            or source.get('at') != 1717200000000 or later.get('at') != 1719792000000):
+            or source.get('at') != midnight(SOURCE_DATE) or later.get('at') != midnight(recall_date)):
         return 'indeterminate', 'wrong-folder-or-story-dates'
     if source.get('memorySources') or observed[1].get('hasCompassRecall'):
         return 'incompatible', 'unexpected-initial-recall'
@@ -103,6 +114,17 @@ def evaluate(evidence):
     if not observed[2].get('hasUncertainRecall') or observed[2].get('hasInspectorCopy'):
         return 'incompatible', 'recall-context-contract'
     return 'tested/pass', 'native-synthetic-install-chat-memorize-recall'
+
+
+def evaluate_upgrade(before, after):
+    old, new = before['chats'], after.get('chats', {})
+    if old['source'] != new.get('source'):
+        return 'incompatible', 'retained-source-changed'
+    old_chats = {c['chat'] for c in old.values()}
+    if any(key not in new or new[key]['chat'] in old_chats for key in ('ordinary', 'later')):
+        return 'indeterminate', 'new-upgrade-chats-required'
+    status, check = evaluate(after, UPGRADE_PROMPTS, recall_date=UPGRADE_RECALL_DATE)
+    return status, 'native-synthetic-recreate-retain-recall' if status == 'tested/pass' else check
 
 
 class Docker:
@@ -126,23 +148,63 @@ class Docker:
         return json.loads(self.compose(['exec', '-T', 'ui', 'python3', '-B', '/pilot/inside.py', mode]))
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, required=True, help='New evidence directory; refuses overwrite')
-    parser.add_argument('--ui-digest', default=UI.split('@', 1)[1])
-    args = parser.parse_args()
-    if not re.fullmatch(r'sha256:[a-f0-9]{64}', args.ui_digest):
-        parser.error('--ui-digest requires a full lowercase sha256 digest')
-    ui = UI.split('@', 1)[0] + '@' + args.ui_digest
-    args.output.mkdir(parents=True, exist_ok=False)
-    output = args.output.resolve()
+def project_empty(docker, project):
+    label = ['--filter', 'label=com.docker.compose.project=' + project]
+    return not any(docker.run([kind, 'ls', '-q', *options, *label]).strip()
+                   for kind, options in (('container', ['--all']), ('volume', []), ('network', [])))
+
+
+def inspect_pair(docker, project, pair, image_ids):
+    expected = dict(ui=pair[0], adapter=pair[1], fixture=UI)
+    volumes = dict(ui=('ui_data', '/app/backend/data'), adapter=('engine_data', '/data'))
+    containers = {}
+    for service, ref in expected.items():
+        cid = docker.compose(['ps', '-q', service]).decode().strip()
+        actual = json.loads(docker.run(['inspect', cid]))[0]
+        labels = actual['Config']['Labels']
+        if (actual['Image'] != image_ids[ref] or
+                labels.get('com.docker.compose.project') != project or
+                labels.get('com.docker.compose.service') != service):
+            raise RuntimeError('container-image-mismatch')
+        if service in volumes:
+            volume, target = volumes[service]
+            if not any(m['Type'] == 'volume' and m['Name'] == f'{project}_{volume}'
+                       and m['Destination'] == target for m in actual['Mounts']):
+                raise RuntimeError('unexpected-fixture-volume')
+        containers[service] = actual
+    return containers
+
+
+def ready_package(docker):
+    for attempt in range(120):
+        try:
+            docker.compose(['exec', '-T', 'ui', 'python3', '-c',
+                'from urllib.request import urlopen; urlopen("http://127.0.0.1:8080/api/version", timeout=2)'], timeout=5)
+            break
+        except (RuntimeError, subprocess.TimeoutExpired):
+            if attempt == 119:
+                raise RuntimeError('ui-readiness-timeout')
+            time.sleep(2)
+    docker.compose(['exec', '-T', 'ui', 'mkdir', '/tmp/compat-package'])
+    package = docker.compose(['exec', '-T', 'adapter', 'tar', '-C', '/package', '-cf', '-', 'install.py', 'functions'])
+    docker.compose(['exec', '-T', 'ui', 'tar', '--no-same-owner', '-C', '/tmp/compat-package', '-xf', '-'], data=package)
+    return hashlib.sha256(package).hexdigest()
+
+
+def run(output, ui, adapter, *, starting=None):
+    """Use isolated synthetic volumes; an upgrade never runs the clean installer twice."""
+    output.mkdir(parents=True, exist_ok=False)
+    output = output.resolve()
     project = 'reverie-pilot-' + uuid.uuid4().hex
     manifest = output/'compose.json'
-    manifest.write_text(json.dumps(compose(ui), indent=2) + '\n')
+    initial = starting or (ui, adapter)
+    manifest.write_text(json.dumps(compose(*initial), indent=2) + '\n')
     report = {'status': 'indeterminate', 'check': 'not-started', 'project': project,
-              'platform': 'linux/amd64', 'required_version': '0.13.4', 'ui': ui, 'adapter': ADAPTER,
+              'platform': 'linux/amd64', 'required_version': '0.13.4', 'ui': ui, 'adapter': adapter,
               'upgrade': 'not-tested', 'images': {}, 'cleanup': 'not-needed',
               'flow_sha256': hashlib.sha256((ROOT/'demo/flow.json').read_bytes()).hexdigest()}
+    if starting is not None:
+        report.update(from_ui=initial[0], from_adapter=initial[1])
     started = False
     step = 'docker-preflight'
 
@@ -154,13 +216,10 @@ def main():
         docker = Docker(Path(config), project, manifest)
         try:
             # Refuse any pre-existing project resources, including stopped containers.
-            for kind in ('container', 'volume', 'network'):
-                all_containers = ['--all'] if kind == 'container' else []
-                if docker.run([kind, 'ls', '--quiet', *all_containers,
-                               '--filter', 'label=com.docker.compose.project=' + project]).strip():
-                    raise RuntimeError('project-collision')
+            if not project_empty(docker, project):
+                raise RuntimeError('project-collision')
             step = 'digest-pull-and-inspect'
-            for ref in dict.fromkeys((UI, ui, ADAPTER)):
+            for ref in dict.fromkeys((UI, ui, adapter, *initial)):
                 docker.run(['pull', '--platform', 'linux/amd64', ref], timeout=900)
                 metadata = json.loads(docker.run(['image', 'inspect', ref]))[0]
                 if metadata['Architecture'] != 'amd64' or metadata['Os'] != 'linux' or ref not in metadata['RepoDigests']:
@@ -169,29 +228,9 @@ def main():
             started = True
             step = 'compose-start-and-image-identity'
             docker.compose(['up', '-d', '--pull', 'never'], timeout=300)
-            ui_metadata = {}
-            for service, ref in (('ui', ui), ('adapter', ADAPTER), ('fixture', UI)):
-                cid = docker.compose(['ps', '-q', service]).decode().strip()
-                actual = json.loads(docker.run(['inspect', cid]))[0]
-                if actual['Image'] != report['images'][ref]:
-                    raise RuntimeError('container-image-mismatch')
-                if service == 'ui':
-                    ui_metadata = actual
-            step = 'ui-readiness'
-            for attempt in range(120):
-                try:
-                    docker.compose(['exec', '-T', 'ui', 'python3', '-c',
-                        'from urllib.request import urlopen; urlopen("http://127.0.0.1:8080/api/version", timeout=2)'], timeout=5)
-                    break
-                except (RuntimeError, subprocess.TimeoutExpired):
-                    if attempt == 119:
-                        raise RuntimeError('ui-readiness-timeout')
-                    time.sleep(2)
-            step = 'released-package-transfer'
-            docker.compose(['exec', '-T', 'ui', 'mkdir', '/tmp/compat-package'])
-            package = docker.compose(['exec', '-T', 'adapter', 'tar', '-C', '/package', '-cf', '-', 'install.py', 'functions'])
-            docker.compose(['exec', '-T', 'ui', 'tar', '--no-same-owner', '-C', '/tmp/compat-package', '-xf', '-'], data=package)
-            report['package_sha256'] = hashlib.sha256(package).hexdigest()
+            before = inspect_pair(docker, project, initial, report['images'])
+            step = 'ui-readiness-and-released-package-transfer'
+            report['package_sha256'] = ready_package(docker)
             step = 'synthetic-bootstrap'
             bootstrap = docker.inside('bootstrap')
             report['bootstrap'] = bootstrap
@@ -199,7 +238,7 @@ def main():
                 report.update(status=bootstrap.get('status', 'indeterminate'), check=bootstrap.get('check', 'bootstrap-failed'))
             else:
                 step = 'private-browser-target'
-                base = ui_url(ui_metadata, project)
+                base = ui_url(before['ui'], project)
                 step = 'browser-import'
                 if __package__:
                     from .browser import check
@@ -209,7 +248,38 @@ def main():
                 evidence = check(base, PROMPTS, PASSWORD,
                                  lambda: docker.inside('collect'), checkpoint, diagnostic)
                 (output/'evidence.json').write_text(json.dumps(evidence, indent=2) + '\n')
-                report['status'], report['check'] = evaluate(evidence)
+                status, check_name = evaluate(evidence)
+                if starting is None or status != 'tested/pass':
+                    report.update(status=status, check=check_name)
+                else:
+                    step = 'starting-native-state'
+                    native = docker.inside('native-state')
+                    if native.get('status') != 'ready':
+                        raise RuntimeError('starting-native-state-not-verified')
+                    step = 'recreate-exact-pair-with-retained-volumes'
+                    manifest.write_text(json.dumps(compose(ui, adapter), indent=2) + '\n')
+                    docker.compose(['up', '-d', '--pull', 'never', '--force-recreate',
+                                    '--no-deps', 'ui', 'adapter'], timeout=300)
+                    after = inspect_pair(docker, project, (ui, adapter), report['images'])
+                    if (any(after[s]['Id'] == before[s]['Id'] for s in ('ui', 'adapter'))
+                            or after['fixture']['Id'] != before['fixture']['Id']):
+                        raise RuntimeError('unexpected-container-retention')
+                    step = 'candidate-native-state'
+                    report['candidate_package_sha256'] = ready_package(docker)
+                    candidate = docker.inside('native-state')
+                    if candidate.get('status') == 'incompatible':
+                        report.update(status='incompatible', check=candidate['check'])
+                    elif candidate != native:
+                        report.update(status='incompatible', check='persisted-native-bundle-differs')
+                    else:
+                        base = ui_url(after['ui'], project)
+                        upgrade_diagnostic = report['upgrade_browser_diagnostic'] = {}
+                        upgraded = check(base, UPGRADE_PROMPTS, PASSWORD,
+                            lambda: docker.inside('collect-upgrade'), checkpoint, upgrade_diagnostic,
+                            retained_folder=evidence['chats']['source']['folder'])
+                        (output/'upgrade-evidence.json').write_text(json.dumps(upgraded, indent=2) + '\n')
+                        status, check_name = evaluate_upgrade(evidence, upgraded)
+                        report.update(status=status, check=check_name, upgrade=status)
         except KeyboardInterrupt:
             report.update(status='indeterminate', check='interrupted')
         except Exception:
@@ -219,10 +289,25 @@ def main():
             if started:
                 try:
                     docker.compose(['down', '--volumes', '--timeout', '15'], timeout=120)
+                    if not project_empty(docker, project):
+                        raise RuntimeError('project-resources-remain')
                     report['cleanup'] = 'scoped-compose-down-completed'
                 except Exception:
                     report.update(status='indeterminate', cleanup='failed', check='scoped-cleanup-failed')
             (output/'result.json').write_text(json.dumps(report, indent=2) + '\n')
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, required=True, help='New evidence directory; refuses overwrite')
+    parser.add_argument('--ui-digest', default=UI.split('@', 1)[1])
+    args = parser.parse_args()
+    try:
+        ui, adapter = image_pair(args.ui_digest, ADAPTER.split('@', 1)[1])
+    except ValueError as error:
+        parser.error(str(error))
+    report = run(args.output, ui, adapter)
     print(json.dumps(report, indent=2))
     return {'tested/pass': 0, 'incompatible': 1, 'indeterminate': 2}[report['status']]
 

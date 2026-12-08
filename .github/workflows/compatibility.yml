@@ -19,12 +19,26 @@ on:
         description: 'Pinned dispatch nonce: 32 to 64 lowercase hex digits; requires ui_digest'
         required: false
         type: string
+      from_ui:
+        description: 'Qualification: currently deployed Open WebUI digest'
+        type: string
+      from_adapter:
+        description: 'Qualification: currently deployed Reverie digest'
+        type: string
+      to_ui:
+        description: 'Qualification: proposed Open WebUI digest'
+        type: string
+      to_adapter:
+        description: 'Qualification: proposed Reverie digest'
+        type: string
 permissions: {}
 jobs:
   latest:
     name: Probe upstream latest
     if: >-
-      github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' &&
+       !(inputs.from_ui || inputs.from_adapter || inputs.to_ui || inputs.to_adapter)) ||
       (github.repository_id == '1469823243' && github.ref == 'refs/heads/main' &&
         github.event_name == 'schedule' && vars.REVERIE_COMPAT_ARMED == 'true')
     runs-on: ubuntu-24.04
@@ -143,6 +157,62 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  pair:
+    name: Qualify exact deployment pair
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.from_ui || inputs.from_adapter || inputs.to_ui || inputs.to_adapter)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      FROM_UI: ${{ inputs.from_ui }}
+      FROM_ADAPTER: ${{ inputs.from_adapter }}
+      TO_UI: ${{ inputs.to_ui }}
+      TO_ADAPTER: ${{ inputs.to_adapter }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Validate qualification inputs
+        env:
+          LEGACY_UI: ${{ inputs.ui_digest }}
+          LEGACY_CORRELATION: ${{ inputs.correlation }}
+        run: |
+          set -eu
+          test -z "$LEGACY_UI" && test -z "$LEGACY_CORRELATION" || {
+            echo 'Qualification cannot be combined with legacy report inputs' >&2
+            exit 1
+          }
+          python3 -B -m compatibility.promotion --validate-only \
+            --from-ui "$FROM_UI" --from-adapter "$FROM_ADAPTER" \
+            --to-ui "$TO_UI" --to-adapter "$TO_ADAPTER" --output "$RUNNER_TEMP/qualification"
+      - name: Install headless browser
+        run: |
+          python3 -m venv "$RUNNER_TEMP/compat-venv"
+          "$RUNNER_TEMP/compat-venv/bin/pip" install 'playwright==1.65.2'
+          "$RUNNER_TEMP/compat-venv/bin/python" -m playwright install --with-deps chromium
+      - name: Verify native fresh-install and retained-state journeys
+        run: |
+          env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 \
+            "$RUNNER_TEMP/compat-venv/bin/python" -B -m compatibility.promotion \
+            --from-ui "$FROM_UI" --from-adapter "$FROM_ADAPTER" \
+            --to-ui "$TO_UI" --to-adapter "$TO_ADAPTER" --output "$RUNNER_TEMP/qualification"
+      - name: Publish qualification receipt
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: compatibility-qualification-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qualification/qualification.json
+          if-no-files-found: error
+      - name: Preserve bounded failed qualification diagnostics
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: compatibility-qualification-failure-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qualification/*/result.json
+          if-no-files-found: ignore
+
   file-issue:
     name: File confirmed incompatibility
     needs: latest
@@ -150,6 +220,7 @@ jobs:
       github.repository_id == '1469823243' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       inputs.ui_digest == '' && inputs.correlation == '' &&
+      !(inputs.from_ui || inputs.from_adapter || inputs.to_ui || inputs.to_adapter) &&
       vars.REVERIE_COMPAT_ARMED == 'true' && needs.latest.outputs.proof != ''
     concurrency:
       group: reverie-compatibility-issue-writer
