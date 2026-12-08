@@ -43,6 +43,7 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
     )
 
     def turn(page, prompt, date=None, *, phase):
+        checkpoint(phase + '-editor')
         editor = page.locator('#chat-input')
         expect(editor).to_be_visible(timeout=18000)
         response_codes = []
@@ -208,6 +209,13 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
                         ordinary_model_count=later.get_by_role('button', name='Selected model: synthetic-companion').count(),
                     )
                 raise
+            if source is not None and not later.locator('#chat-input').is_visible():
+                # 0.14 folders restore their previous section; not every section
+                # offers a composer. Enter Chats through the folder's own UI.
+                checkpoint('browser-recall-open-folder-chats')
+                folder_region = later.get_by_role('region', name='Folder', exact=True)
+                folder_region.get_by_role('button', name='Chats', exact=True).click()
+                expect(preset).to_be_visible(timeout=18000)
             turn(later, prompts['later'], RECALL_DATE if retained_folder is None else UPGRADE_RECALL_DATE,
                  phase='browser-recall')
             checkpoint('browser-recall-inspector')
