@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from .pilot import UI, run
+from .pilot import run
 
 RELEASED = ('ghcr.io/memrok-com/reverie-openwebui@'
             'sha256:35f2e16c52f1e7fd8ceb6596cfe803f142f37813527cdc4b6c664726cef9b60f')
@@ -49,15 +49,14 @@ def candidate(root):
 def main(root):
     root.mkdir(exist_ok=False)
     image_id = candidate(root)
-    ok = True
-    for phase, starting in (('fresh', None), ('upgrade', (UI, RELEASED))):
-        result = run(root / phase, TARGET, LOCAL, starting=starting, local_adapter_id=image_id)
-        verdict = {k: result.get(k) for k in ('status', 'check', 'upgrade', 'restore', 'cleanup')}
-        print(phase, json.dumps(verdict), flush=True)
-        ok &= (result['status'] == 'tested/pass'
-               and result['cleanup'] == 'scoped-compose-down-completed'
-               and result['upgrade'] == ('tested/pass' if starting else 'not-tested')
-               and (starting is None or result.get('restore', {}).get('status') == 'tested/pass'))
+    # The retained-state and recovery paths passed in run 48090834083.
+    # This diagnostic targets only the missing fresh-browser outcome.
+    result = run(root / 'fresh', TARGET, LOCAL, local_adapter_id=image_id)
+    verdict = {k: result.get(k) for k in ('status', 'check', 'upgrade', 'cleanup')}
+    print('fresh', json.dumps(verdict), flush=True)
+    ok = (result['status'] == 'tested/pass'
+          and result['cleanup'] == 'scoped-compose-down-completed'
+          and result['upgrade'] == 'not-tested')
     return 0 if ok else 1
 
 

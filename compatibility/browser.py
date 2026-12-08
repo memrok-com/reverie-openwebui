@@ -1,4 +1,5 @@
 """Headless stock Open WebUI journey for the isolated compatibility fixture."""
+import hashlib
 import json
 import re
 import time
@@ -44,6 +45,13 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
     def turn(page, prompt, date=None, *, phase):
         editor = page.locator('#chat-input')
         expect(editor).to_be_visible(timeout=18000)
+        response_codes = []
+
+        def watch_completion(response):
+            if response.url == base + '/api/chat/completions' and len(response_codes) < 10:
+                response_codes.append(response.status)
+
+        page.on('response', watch_completion)
         editor.fill(prompt)
         editor.press('Enter')
         if date:
@@ -53,7 +61,27 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
             dialog.get_by_role('textbox').fill(date)
             dialog.get_by_role('button', name='Confirm', exact=True).click()
         checkpoint(phase + '-completion')
-        expect(page.get_by_text(re.compile(r'^Synthetic completed reply:')).filter(visible=True)).to_have_count(1, timeout=16000)
+        replies = page.get_by_text(re.compile(r'^Synthetic completed reply:')).filter(visible=True)
+        try:
+            expect(replies).to_have_count(1, timeout=16000)
+        except AssertionError:
+            boundary = diagnostic['completion'] = {
+                'phase': phase, 'http_statuses': response_codes, 'visible_expected_replies': replies.count(),
+                'on_saved_chat': re.search(r'/c/[^/]+$', page.url) is not None,
+            }
+            try:
+                observed = collect()
+                expected_hash = hashlib.sha256(prompt.encode()).hexdigest()
+                boundary['provider_received_prompt'] = any(row.get('promptHash') == expected_hash
+                                                          for row in observed.get('fixture', []))
+                boundary['saved_completed_reply'] = any(
+                    observed.get('chats', {}).get(key, {}).get('completed') is True
+                    for key, expected in prompts.items() if expected == prompt)
+            except Exception:
+                boundary['readback_unavailable'] = True
+            raise
+        finally:
+            page.remove_listener('response', watch_completion)
         checkpoint(phase + '-saved-route')
         page.wait_for_url(re.compile(r'/c/[^/]+$'), timeout=15000)
 
