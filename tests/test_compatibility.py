@@ -6,6 +6,7 @@ import sys
 import unittest
 from unittest.mock import MagicMock, Mock, call, patch
 
+import install
 from compatibility import inside, pilot
 
 
@@ -25,6 +26,33 @@ def evidence():
 
 
 class PilotTests(unittest.TestCase):
+    def test_release_policy_distinguishes_legacy_refusal_from_functional_probe(self):
+        legacy = {'open_webui': '0.13.4'}
+        functional = dict(legacy, open_webui_policy='functional')
+        for package, version, status, check in (
+            (legacy, {'version': '0.13.4'}, 'ready', None),
+            (legacy, {'version': '0.14.0'}, 'incompatible', 'unsupported-version'),
+            (functional, {'version': '0.14.0'}, 'ready', None),
+            (functional, {}, 'indeterminate', 'host-version-unavailable'),
+            (dict(legacy, open_webui_policy='unknown'), {'version': '0.14.0'},
+             'indeterminate', 'unknown-installer-policy'),
+        ):
+            with self.subTest(package=package, version=version):
+                installer = Mock()
+                installer.bundle.return_value = package
+                installer.reported_version.side_effect = install.reported_version
+                responses = [version, {}, {'role': 'admin', 'token': 'admin-session'},
+                             {}, {'role': 'user', 'id': 'synthetic-player'}, {'id': 'synthetic-companion'}]
+                with patch.dict(sys.modules, {'install': installer}), patch.object(sys, 'path', sys.path[:]), \
+                        patch.object(inside, 'api', side_effect=responses) as api:
+                    result = inside.bootstrap()
+                self.assertEqual((result['status'], result.get('check')), (status, check))
+                if status == 'ready':
+                    installer.apply.assert_called_once()
+                else:
+                    installer.apply.assert_not_called()
+                    api.assert_called_once_with('/api/version')
+
     def test_collector_reads_normalized_chat_history_through_owner_api(self):
         history = {'messages': {
             'u': {'id': 'u', 'role': 'user', 'content': inside.PROMPTS['source']},

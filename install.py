@@ -3,6 +3,7 @@ import argparse
 from base64 import b64encode
 import json
 from pathlib import Path
+import re
 import sys
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
@@ -46,7 +47,7 @@ def bundle(base_model, user_id):
                 'capabilities':{'memory':False,'builtin_tools':False},
                 'actionIds':['reverie_inspect','reverie_memorize','reverie_memory']},
         'params':{}, 'access_grants':[{'principal_type':'user','principal_id':user_id,'permission':'read'}]}
-    return {'format':1, 'open_webui':'0.13.4', 'ui_image':UI_IMAGE,
+    return {'format':1, 'open_webui':'0.13.4', 'open_webui_policy':'functional', 'ui_image':UI_IMAGE,
             'reverie':'0.3.0', 'engine_revision':ENGINE_REVISION, 'functions':functions,'model':model}
 
 class Client:
@@ -88,10 +89,16 @@ def matches(actual, expected):
         return isinstance(actual, list) and len(actual) == len(expected) and all(matches(a,b) for a,b in zip(actual,expected))
     return actual == expected
 
+def reported_version(response):
+    version = response.get('version') if isinstance(response, dict) else None
+    if not isinstance(version, str) or len(version) > 80 or not re.fullmatch(
+            r'[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?', version):
+        return None
+    return version
+
 def apply(client, package):
-    version = client.call('/api/version')
-    if not isinstance(version, dict) or version.get('version') != '0.13.4':
-        raise InstallError('Only exact Open WebUI 0.13.4 is supported; nothing was written.')
+    if reported_version(client.call('/api/version')) is None:
+        raise InstallError('Open WebUI did not report a valid version; nothing was written.')
     # Complete all conflict and base-model checks before the first write.
     existing_functions = items(client.call('/api/v1/functions/'))
     existing_models = items(client.call('/api/v1/models/all'))
