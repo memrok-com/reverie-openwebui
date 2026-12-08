@@ -6,7 +6,8 @@ import re
 from tempfile import TemporaryDirectory
 
 VOLUMES = ('ui_data', 'engine_data')
-MAX_ARCHIVE = 64 * 1024 * 1024
+# The baseline stock Open WebUI image seeds ~277 MB of files into ui_data.
+MAX_ARCHIVE = 512 * 1024 * 1024
 
 
 def named_volume(docker, project, name):
@@ -21,15 +22,23 @@ def named_volume(docker, project, name):
     return volume
 
 
-def copy_volume(docker, project, name, helper, directory, *, restore=False):
-    volume = named_volume(docker, project, name)
+def copy_volume(docker, project, name, helper, directory, mark, *, restore=False):
+    operation = 'restore' if restore else 'checkpoint'
     archive = directory / (name + '.tar')
-    if restore and not (archive.is_file() and 0 < archive.stat().st_size <= MAX_ARCHIVE):
-        raise ValueError('checkpoint-unavailable')
+
+    def require_archive():
+        mark(f'{operation}-size-{name}')
+        if not (archive.is_file() and 0 < archive.stat().st_size <= MAX_ARCHIVE):
+            raise ValueError('checkpoint-unavailable')
+
+    if restore:
+        require_archive()
+    mark(f'{operation}-inspect-{name}')
+    volume = named_volume(docker, project, name)
     target = f'type=volume,source={volume},destination=/snapshot,volume-nocopy'
     store = f'type=bind,source={directory},destination=/archive'
     args = ['run', '--rm', '--pull', 'never', '--network', 'none', '--read-only', '--user', '0:0',
-            '--memory', '128m', '--cpus', '0.5', '--pids-limit', '32',
+            '--memory', '128m', '--memory-swap', '128m', '--cpus', '0.5', '--pids-limit', '32',
             '--ulimit', f'fsize={MAX_ARCHIVE}:{MAX_ARCHIVE}',
             '--mount', target + ('' if restore else ',readonly'),
             '--mount', store + (',readonly' if restore else ''),
@@ -39,9 +48,10 @@ def copy_volume(docker, project, name, helper, directory, *, restore=False):
         args += ['--same-owner']
     else:
         args += ['.']
+    mark(f'{operation}-tar-{name}')
     docker.run(args)
-    if not (archive.is_file() and 0 < archive.stat().st_size <= MAX_ARCHIVE):
-        raise ValueError('checkpoint-unavailable')
+    if not restore:
+        require_archive()
 
 
 def stop_writers(docker, containers):
@@ -60,8 +70,7 @@ def checkpoint(docker, project, containers, helper, mark):
     with TemporaryDirectory(prefix='reverie-pilot-checkpoint-') as name:
         directory = Path(name).resolve()
         for volume in VOLUMES:
-            mark('checkpoint-copy-' + volume)
-            copy_volume(docker, project, volume, helper, directory)
+            copy_volume(docker, project, volume, helper, directory, mark)
         yield directory
 
 
@@ -75,7 +84,6 @@ def restore(docker, project, containers, helper, directory, reset_manifest, mark
     reset_manifest()
     docker.compose(['up', '--no-start', '--pull', 'never', '--no-deps', 'ui', 'adapter'])
     for volume in VOLUMES:
-        mark('restore-copy-' + volume)
-        copy_volume(docker, project, volume, helper, directory, restore=True)
+        copy_volume(docker, project, volume, helper, directory, mark, restore=True)
     mark('restore-start-exact-baseline')
     docker.compose(['start', 'ui', 'adapter'])

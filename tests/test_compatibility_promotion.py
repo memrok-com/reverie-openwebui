@@ -51,8 +51,39 @@ class PromotionTests(unittest.TestCase):
             self.assertEqual(receipt['baseline'], dict(ui=base[0], adapter=base[1]))
             self.assertEqual(receipt['candidate'], dict(ui=target[0], adapter=target[1]))
             self.assertEqual(run.call_args_list[1].kwargs['starting'], base)
+            self.assertIs(run.call_args_list[1].kwargs['prove_recovery'], True)
+            self.assertEqual(receipt['recovery'], 'not-tested')
+        recovered = dict(upgrade, restore={'status': 'tested/pass'})
+        with patch.object(promotion, 'run', side_effect=[good, recovered]):
+            self.assertEqual(promotion.qualify(base, target, Path('/synthetic'))['recovery'], 'pass')
+        changed_bundle = dict(upgrade, status='incompatible', check='persisted-native-bundle-differs')
+        with patch.object(promotion, 'run', side_effect=[good, changed_bundle]):
+            with self.assertRaises(promotion.Blocked) as blocked:
+                promotion.qualify(base, target, Path('/synthetic'))
+            self.assertEqual(blocked.exception.receipt['check'], 'persisted-native-bundle-differs')
         for bad in (dict(upgrade, cleanup='failed'), dict(upgrade, from_ui=target[0]),
                     dict(upgrade, upgrade='not-tested'), dict(upgrade, status='incompatible')):
             with patch.object(promotion, 'run', side_effect=[good, bad]):
                 with self.assertRaises(ValueError):
                     promotion.qualify(base, target, Path('/synthetic'))
+
+    def test_journey_blocker_needs_independent_repeat_and_matching_healthy_control(self):
+        from compatibility import promotion
+        base = pilot.image_pair('sha256:' + 'a'*64, 'sha256:' + 'b'*64)
+        target = pilot.image_pair('sha256:' + 'c'*64, 'sha256:' + 'd'*64)
+        point = 'published-memory-not-recalled'
+        first = {'ui': target[0], 'adapter': target[1], 'platform': 'linux/amd64',
+                 'status': 'incompatible', 'check': point, 'project': 'first',
+                 'cleanup': 'scoped-compose-down-completed', 'upgrade': 'not-tested'}
+        repeat = dict(first, project='repeat')
+        control = dict(first, ui=base[0], adapter=base[1], status='tested/pass', project='control')
+        with patch.object(promotion, 'run', side_effect=[first, repeat, control]):
+            with self.assertRaises(promotion.Blocked) as blocked:
+                promotion.qualify(base, target, Path('/synthetic'))
+            self.assertEqual(blocked.exception.receipt['check'], point)
+        for repeated, controlled in ((first, control), (dict(repeat, check='recall-context-contract'), control),
+                                     (repeat, dict(control, status='indeterminate')), (repeat, first)):
+            with patch.object(promotion, 'run', side_effect=[first, repeated, controlled]):
+                with self.assertRaisesRegex(ValueError, 'fresh install:') as incomplete:
+                    promotion.qualify(base, target, Path('/synthetic'))
+                self.assertNotIsInstance(incomplete.exception, promotion.Blocked)

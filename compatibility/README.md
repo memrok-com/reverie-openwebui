@@ -92,7 +92,9 @@ proposals. An adapter release or starting-pair change qualifies a new exact pair
 - `--dispatch` also runs main-branch qualification. The private ledger reserves
   a correlation nonce before dispatching. An ambiguous call is reconciled by
   nonce, not retried blindly. Inspect the exact run before resetting an
-  unresolved reservation. Retain the ledger when pausing or restarting.
+  unresolved reservation. Retain the ledger when pausing or restarting. Each new
+  Reverie `main` revision invalidates prior qualification, even if the image
+  pair did not change; an in-flight older run can finish but cannot propose pins.
 - `--dispatch --write` also creates or updates one Reverie issue on a verified
   blocker, or opens one Stacksmith PR on a digest-bound fresh, upgrade and
   recovery pass. A missing or inconclusive result does not open a deployment PR
