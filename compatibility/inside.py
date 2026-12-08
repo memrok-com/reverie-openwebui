@@ -12,6 +12,9 @@ PROMPTS = {
     'source': 'SYNTH_PILOT_SOURCE I received a brass compass at the harbor.',
     'later': 'SYNTH_PILOT_LATER What compass did I keep at the harbor?',
 }
+UPGRADE_PROMPTS = dict(PROMPTS,
+    ordinary='SYNTH_PILOT_UPGRADE_ORDINARY compass harbor',
+    later='SYNTH_PILOT_UPGRADE_LATER What compass did I keep at the harbor?')
 
 
 def api(path, value=None, token=None):
@@ -29,7 +32,8 @@ def bootstrap():
     sys.path.insert(0, '/tmp/compat-package')
     import install
     version = api('/api/version').get('version')
-    if version != '0.13.4':
+    required = install.bundle('synthetic-companion', 'synthetic-player')['open_webui']
+    if not version or version != required:
         return {'status': 'incompatible', 'check': 'unsupported-version', 'version': version}
     steps = (
         ('first-admin-signup', '/api/v1/auths/signup', {'name': 'Synthetic admin', 'email': 'admin@pilot.invalid', 'password': PASSWORD}),
@@ -73,7 +77,35 @@ def bootstrap():
     return {'status': 'ready', 'version': version, 'login': True, 'install': True}
 
 
-def collect():
+def native_state():
+    """Verify installed native data against this release without changing it."""
+    import install
+    admin = api('/api/v1/auths/signin', {'email': 'admin@pilot.invalid', 'password': PASSWORD})
+    player = api('/api/v1/auths/signin', {'email': 'player@pilot.invalid', 'password': PASSWORD})
+    if admin.get('role') != 'admin' or player.get('role') != 'user':
+        raise ValueError('synthetic-account-roles')
+    package = install.bundle('synthetic-companion', player['id'])
+    if api('/api/version').get('version') != package['open_webui']:
+        return {'status': 'incompatible', 'check': 'unsupported-version'}
+    client = install.Client('http://127.0.0.1:8080', admin['token'])
+    model = package['model']
+    try:
+        for function in package['functions']:
+            actual = client.call('/api/v1/functions/id/' + function['id'])
+            install.verify_function(actual, function, function['id'] == 'reverie_filter')
+        saved = client.call('/api/v1/models/model?id=' + model['id'])
+    except install.InstallError as error:
+        if str(error).startswith('Function readback differed'):
+            return {'status': 'incompatible', 'check': 'persisted-native-bundle-differs'}
+        raise
+    if not install.matches(saved, model):
+        return {'status': 'incompatible', 'check': 'persisted-native-bundle-differs'}
+    contract = [admin['id'], player['id'], package['functions'], model]
+    return {'status': 'ready', 'fingerprint': hashlib.sha256(
+        json.dumps(contract, sort_keys=True).encode()).hexdigest()}
+
+
+def collect(prompts=PROMPTS):
     """Read native saved replies and adapter provenance; emit only IDs and booleans."""
     result = {'chats': {}}
     with sqlite3.connect('file:/app/backend/data/webui.db?mode=ro', uri=True) as db:
@@ -118,11 +150,10 @@ def collect():
 
 if __name__ == '__main__':
     try:
-        if sys.argv[1] == 'bootstrap':
-            result = bootstrap()
-        else:
-            sys.path.insert(0, '/tmp/compat-package')
-            result = collect()
+        mode = sys.argv[1]
+        sys.path.insert(0, '/tmp/compat-package')
+        result = {'bootstrap': bootstrap, 'native-state': native_state, 'collect': collect,
+                  'collect-upgrade': lambda: collect(UPGRADE_PROMPTS)}[mode]()
         print(json.dumps(result))
     except Exception:
         # Never print HTTP responses, tokens, database content or tracebacks.
