@@ -11,6 +11,9 @@ RELEASED = ('ghcr.io/memrok-com/reverie-openwebui@'
             'sha256:35f2e16c52f1e7fd8ceb6596cfe803f142f37813527cdc4b6c664726cef9b60f')
 TARGET = ('ghcr.io/open-webui/open-webui@'
           'sha256:91698f9fdb11b70a07db780f95a1d4dd06ffdfa36a0830424bb0ff4312e12c10')
+START = ('ghcr.io/open-webui/open-webui@'
+         'sha256:d6c085678f7e3f474aa2a92ac9831cb68759dcfd951de250ebbb37dac5cd0255')
+PR_HEAD = '15f53142b93b13514eaade7a474781a1b3f60d9d'
 LOCAL = 'reverie-0140-diagnostic:local'
 
 
@@ -19,15 +22,21 @@ def docker(*args):
 
 
 def candidate(root):
+    checkout = Path(__file__).resolve().parents[1]
+    installer = (checkout / 'install.py').read_bytes()
+    expected = {
+        'install.py': 'f2fef8ade9d031e3be376a2f5522f195118657cc371737c388955a84a0dcf8b0',
+        'compatibility/inside.py': 'b55d980d3bf2a65d67a7947584d75da8afb272dff54b49a8b6cd93b3ca6daf8d',
+    }
+    if any(hashlib.sha256((checkout / path).read_bytes()).hexdigest() != digest
+           for path, digest in expected.items()):
+        raise ValueError('diagnostic sources did not match the pinned draft')
     docker('pull', '--platform', 'linux/amd64', RELEASED)
     source = docker('run', '--rm', '--network', 'none', '--read-only',
                     '--entrypoint', 'cat', RELEASED, '/package/install.py')
-    if source.count(b'0.13.4') != 3:
-        raise ValueError('unexpected version guard or package metadata')
     layer = root / 'layer'
     layer.mkdir()
-    modified = source.replace(b'0.13.4', b'0.14.0')
-    (layer / 'install.py').write_bytes(modified)
+    (layer / 'install.py').write_bytes(installer)
     (layer / 'Dockerfile').write_text(f'FROM {RELEASED}\nCOPY install.py /package/install.py\n')
     print(docker('build', '--network', 'none', '--tag', LOCAL, str(layer)).decode(), flush=True)
     image_id = docker('image', 'inspect', '--format', '{{.Id}}', LOCAL).decode().strip()
@@ -37,10 +46,11 @@ def candidate(root):
                             '--entrypoint', 'tar', LOCAL, '-C', '/package', '-cf', '-', 'functions')
     if released_tree != candidate_tree:
         raise ValueError('native Functions changed')
-    identity = {'release': RELEASED, 'target': TARGET, 'image_id': image_id,
+    identity = {'release': RELEASED, 'starting_ui': START, 'target': TARGET, 'image_id': image_id,
+                'pr_head': PR_HEAD, 'draft_source_hashes': expected,
                 'functions_sha256': hashlib.sha256(released_tree).hexdigest(),
                 'source_install_sha256': hashlib.sha256(source).hexdigest(),
-                'candidate_install_sha256': hashlib.sha256(modified).hexdigest()}
+                'candidate_install_sha256': hashlib.sha256(installer).hexdigest()}
     (root / 'identity.json').write_text(json.dumps(identity) + '\n')
     print(json.dumps(identity), flush=True)
     return image_id
@@ -49,14 +59,13 @@ def candidate(root):
 def main(root):
     root.mkdir(exist_ok=False)
     image_id = candidate(root)
-    # The retained-state and recovery paths passed in run 48090834083.
-    # This diagnostic targets only the missing fresh-browser outcome.
-    result = run(root / 'fresh', TARGET, LOCAL, local_adapter_id=image_id)
-    verdict = {k: result.get(k) for k in ('status', 'check', 'upgrade', 'cleanup')}
-    print('fresh', json.dumps(verdict), flush=True)
-    ok = (result['status'] == 'tested/pass'
-          and result['cleanup'] == 'scoped-compose-down-completed'
-          and result['upgrade'] == 'not-tested')
+    fresh = run(root / 'fresh', TARGET, LOCAL, local_adapter_id=image_id)
+    print('fresh', json.dumps({k: fresh.get(k) for k in ('status', 'check', 'cleanup')}), flush=True)
+    upgrade = run(root / 'upgrade', TARGET, LOCAL, starting=(START, RELEASED), local_adapter_id=image_id)
+    print('upgrade', json.dumps({k: upgrade.get(k) for k in ('status', 'check', 'upgrade', 'restore', 'cleanup')}), flush=True)
+    ok = (all(r['status'] == 'tested/pass' and r['cleanup'] == 'scoped-compose-down-completed'
+              for r in (fresh, upgrade)) and fresh['upgrade'] == 'not-tested'
+          and upgrade['upgrade'] == 'tested/pass' and upgrade.get('restore', {}).get('status') == 'tested/pass')
     return 0 if ok else 1
 
 

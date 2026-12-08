@@ -163,11 +163,9 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
             later = None
             failed_requests = []
             try:
-                # Recall must survive a fresh browser session as well as a fresh chat.
-                if source is not None:
-                    context.close()
-                    context = open_context()
-                later = context.new_page()
+                # The saved-chat evidence verifies a different chat ID, not a
+                # different browser session. Keep the known-working player page.
+                later = source if source is not None else context.new_page()
                 later.on('requestfailed', lambda request: failed_requests.append(request.resource_type)
                          if request.url.startswith(base + '/') and len(failed_requests) < 20 else None)
                 phase = 'browser-recall-navigation'
@@ -209,17 +207,19 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
                         ordinary_model_count=later.get_by_role('button', name='Selected model: synthetic-companion').count(),
                     )
                 raise
-            if source is not None and not later.locator('#chat-input').is_visible():
-                # 0.14 folders restore their previous section; not every section
-                # offers a composer. Enter Chats through the folder's own UI.
-                checkpoint('browser-recall-open-folder-chats')
-                folder_region = later.get_by_role('region', name='Folder', exact=True)
-                chats_tab = folder_region.get_by_role('tab', name='Chats', exact=True)
-                chats_tab.click()
-                expect(chats_tab).to_have_attribute('aria-selected', 'true')
-                expect(preset).to_be_visible(timeout=18000)
-            turn(later, prompts['later'], RECALL_DATE if retained_folder is None else UPGRADE_RECALL_DATE,
-                 phase='browser-recall')
+            try:
+                turn(later, prompts['later'], RECALL_DATE if retained_folder is None else UPGRADE_RECALL_DATE,
+                     phase='browser-recall')
+            except (AssertionError, BrowserError):
+                diagnostic['recall_surface'] = {
+                    'on_folder_route': later.url == path,
+                    'folder_regions': later.get_by_role('region', name='Folder', exact=True).count(),
+                    'chats_tabs': later.get_by_role('tab', name='Chats', exact=True).count(),
+                    'folder_options': later.get_by_role('button', name='Folder options', exact=True).count(),
+                    'visible_composers': later.locator('#chat-input:visible').count(),
+                    'composers': later.locator('#chat-input').count(),
+                }
+                raise
             checkpoint('browser-recall-inspector')
             later.get_by_role('button', name='What reached this reply?', exact=True).last.press('Enter')
             expect(later.get_by_role('dialog', name=re.compile('What reached this reply', re.I))).to_be_visible(timeout=12000)

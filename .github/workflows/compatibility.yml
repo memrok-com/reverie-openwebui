@@ -52,7 +52,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/compat-venv"
           "$RUNNER_TEMP/compat-venv/bin/pip" install 'playwright==1.65.2'
           "$RUNNER_TEMP/compat-venv/bin/python" -m playwright install --with-deps chromium
-      - name: Compare stock 0.14.0 against unchanged v0.1.2 Functions and preset
+      - name: Exercise draft installer on stock 0.14.0 without changing the native bundle
         run: |
           env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 \
             "$RUNNER_TEMP/compat-venv/bin/python" -B -m compatibility.probe_0140 "$RUNNER_TEMP/owui-0140"

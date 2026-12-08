@@ -68,7 +68,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(client.writes,[])
 
     def test_installer_version_failure_precedes_all_other_calls(self):
-        for version in ({'version':'0.13.3'}, {'version':'0.13.4-dev'}, {}, []):
+        for version in ({'version':''}, {'version':42}, {}, []):
             class Fake:
                 def call(self, path, value=None):
                     if path != '/api/version' or value is not None:
@@ -147,14 +147,15 @@ class EventInstallationTests(unittest.TestCase):
     def test_clean_install_activates_event_without_global_flag(self):
         package = install.bundle('synthetic', 'owner')
         class Fake:
-            def __init__(self):
+            def __init__(self, version):
+                self.version = version
                 self.functions = {}
                 self.model = None
                 self.writes = []
             def call(self, path, value=None):
                 if value is not None:
                     self.writes.append(path)
-                if path == '/api/version': return {'version':'0.13.4'}
+                if path == '/api/version': return {'version':self.version}
                 if path == '/api/v1/functions/': return []
                 if path == '/api/v1/models/all': return []
                 if path == '/api/models':
@@ -171,12 +172,14 @@ class EventInstallationTests(unittest.TestCase):
                     return function
                 elif path == '/api/v1/models/create': self.model = value
                 elif path.startswith('/api/v1/models/model?'): return self.model
-        client = Fake()
-        install.apply(client, package)
-        event = client.functions['reverie_event']
-        self.assertTrue(event['is_active'])
-        self.assertFalse(event['is_global'])
-        self.assertTrue(client.functions['reverie_filter']['is_global'])
+        for version in ('0.13.4', '0.14.0', '0.25.0'):
+            with self.subTest(version=version):
+                client = Fake(version)
+                install.apply(client, package)
+                event = client.functions['reverie_event']
+                self.assertTrue(event['is_active'])
+                self.assertFalse(event['is_global'])
+                self.assertTrue(client.functions['reverie_filter']['is_global'])
         ns, _, _ = load('event')
         self.assertTrue(callable(ns['Event']().event))
 
