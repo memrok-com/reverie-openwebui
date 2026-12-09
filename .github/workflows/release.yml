@@ -26,9 +26,11 @@ jobs:
           if not re.fullmatch(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', tag):
               raise SystemExit('A stable semver tag is required.')
           import install
+          if tag[1:] != install.IMAGE_VERSION:
+              raise SystemExit('Image version must match the release tag.')
           for function in install.bundle('check', 'check')['functions']:
-              if '\nversion: ' + tag[1:] + '\n' not in function['content']:
-                  raise SystemExit('Bundle version must match the release tag.')
+              if '\nversion: ' + install.BUNDLE_VERSION + '\n' not in function['content'].split('"""', 2)[1]:
+                  raise SystemExit('Function metadata must match the bundle version.')
           PY
           git merge-base --is-ancestor HEAD refs/remotes/origin/main
       - run: sh scripts/stage-engine.sh

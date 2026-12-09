@@ -95,7 +95,7 @@ def readable_chat_memory(snapshot, state, memories):
     _, metadata, _, prefix, relation = snapshot
     selected = metadata[0] if metadata else None
     if relation == 'ambiguous':
-        return 'Open “Memories of this chat” under the latest reply to check which branch was memorized.'
+        return 'Open Memory for this chat under the latest reply to check which branch was memorized.'
     if state in ('invalidated', 'stale') or (selected and state == 'not-memorized'):
         return 'Needs re-memorizing. Memorize the desired completed reply on the selected saved branch again.'
     if state == 'not-memorized':
@@ -157,8 +157,8 @@ class Action:
             fresh = await memory_snapshot(__user__, chat_id, reply)
             if fresh != snapshot:
                 raise SceneError('MEMORY_CHANGED', 'Memory scope or branch changed.')
-            await popup(__event_call__, 'Memories of this chat', readable_chat_memory(fresh, state, memories))
+            await popup(__event_call__, 'Memory for this chat', readable_chat_memory(fresh, state, memories))
         except Exception:
             # Never surface engine/transport messages, identifiers or private text.
             await tell(__event_emitter__, 'error',
-                       'Could not verify this chat’s memories. Retry after checking the saved branch and memory cleanup.')
+                       'Memory for this chat could not be verified. Retry after checking the saved branch and memory cleanup.')

@@ -1,6 +1,5 @@
 """Reproducible Function bundle and explicit local-only clean installation; stdlib only."""
 import argparse
-from base64 import b64encode
 import json
 from pathlib import Path
 import re
@@ -12,20 +11,7 @@ ROOT = Path(__file__).resolve().parent
 UI_IMAGE = 'ghcr.io/open-webui/open-webui@sha256:0c4439e78c24c85e3e7a41936771d3b02f0df38daf28a086cd83ca74804f7676'
 ENGINE_REVISION = 'ca969c4e64bae35f9d1ea92df53535be85a6658e'
 BUNDLE_VERSION = '0.1.2'
-
-# Reply toolbar glyphs, drawn on the same 24px grid as the host's icons:
-# incoming arrow, bookmark with plus, and open book, respectively.
-ACTION_ICON_PATHS = {
-    'inspect': 'M14 5h5a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-6l-4 3v-3H7a2 2 0 0 1-2-2v-1 M3 10h13m-4-4 4 4-4 4',
-    'memorize': 'M6 4h12v16l-6-4-6 4z M9 9h6m-3-3v6',
-    'memory': 'M12 6v15 M3 4h4a5 5 0 0 1 5 5 5 5 0 0 1 5-5h4v14h-4a5 5 0 0 0-5 3 5 5 0 0 0-5-3H3z',
-}
-
-def action_icon(kind):
-    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
-           '<path fill="none" stroke="#525252" stroke-width="2" stroke-linecap="round" '
-           f'stroke-linejoin="round" d="{ACTION_ICON_PATHS[kind]}"/></svg>')
-    return 'data:image/svg+xml;base64,' + b64encode(svg.encode('ascii')).decode('ascii')
+IMAGE_VERSION = '0.1.3'
 
 class InstallError(Exception):
     pass
@@ -37,10 +23,8 @@ class NoRedirect(HTTPRedirectHandler):
 def bundle(base_model, user_id):
     common = (ROOT/'functions/common.py').read_text()
     functions = []
-    for kind, name in (('filter','Reverie continuity'), ('inspect','What reached this reply?'), ('memorize','Memorize through this reply'), ('event','Reverie native deletion'), ('memory','Memories of this chat')):
-        icon = f'icon_url: {action_icon(kind)}\n' if kind in ACTION_ICON_PATHS else ''
-        content = (f'"""\ntitle: {name}\nversion: {BUNDLE_VERSION}\n{icon}"""\n'
-                   + common + '\n' + (ROOT/f'functions/{kind}.py').read_text())
+    for kind, name in (('filter','Reverie continuity'), ('inspect','What reached this reply?'), ('memorize','Memorize through this reply'), ('event','Reverie native deletion'), ('memory','Memory for this chat')):
+        content = ('"""\ntitle: '+name+'\nversion: '+BUNDLE_VERSION+'\n"""\n'+common+'\n'+(ROOT/f'functions/{kind}.py').read_text())
         functions.append({'id':'reverie_'+kind, 'name':name, 'content':content, 'meta':{}})
     model = {'id':'reverie-companion', 'name':'Reverie Companion', 'base_model_id':base_model,
         'meta':{'description':'Lets your character recall scenes you’ve memorized in this folder. Set as the folder default; choosing it for one chat doesn’t turn memory on.',

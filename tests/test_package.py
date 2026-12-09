@@ -1,40 +1,22 @@
 """Offline package and synthetic reflection transport contracts."""
-import base64
 import io
+import hashlib
 import json
 import os
 import unittest
 from unittest.mock import patch
-from xml.etree import ElementTree
 
 import install
 from demo.fixture import completion, reflection
 from test_functions import load
 
 class PackageTests(unittest.TestCase):
-    def test_native_reply_actions_have_distinct_embedded_icons_and_labels(self):
-        bundle = install.bundle('synthetic-companion', 'synthetic-user')
-        labels = {'reverie_inspect': 'What reached this reply?',
-                  'reverie_memorize': 'Memorize through this reply',
-                  'reverie_memory': 'Memories of this chat'}
-        icons = set()
-        for function in bundle['functions']:
-            header = function['content'].split('"""', 2)[1]
-            metadata = dict(line.split(': ', 1) for line in header.strip().splitlines())
-            fid = function['id']
-            if fid not in labels:
-                self.assertNotIn('icon_url', metadata)
-                continue
-            url = metadata.get('icon_url', '')
-            self.assertTrue(url.startswith('data:image/svg+xml;base64,'), fid)
-            svg = ElementTree.fromstring(base64.b64decode(url.split(',', 1)[1], validate=True))
-            self.assertEqual(svg.tag, '{http://www.w3.org/2000/svg}svg')
-            self.assertEqual(svg.attrib['viewBox'], '0 0 24 24')
-            self.assertTrue(svg.findall('{http://www.w3.org/2000/svg}path'), fid)
-            icons.add(url)
-            self.assertEqual(function['name'], labels[fid])
-            self.assertEqual(metadata['title'], labels[fid])
-        self.assertEqual(len(icons), len(labels))
+    def test_compatibility_release_preserves_v012_native_payload(self):
+        package = install.bundle('synthetic-companion', 'synthetic-user')
+        native = {key: package[key] for key in ('functions', 'model')}
+        canonical = json.dumps(native, sort_keys=True, ensure_ascii=True, separators=(',', ':')).encode()
+        self.assertEqual(hashlib.sha256(canonical).hexdigest(),
+                         '9f8718c4a149c80c91430218f1cfbb780a7fd74545a669cddabef2d28ba1b74a')
 
     def test_bundle_reproducible_and_native_attachment(self):
         package = install.bundle('synthetic-companion','synthetic-user')
