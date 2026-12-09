@@ -211,6 +211,16 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
                         ordinary_model_count=later.get_by_role('button', name='Selected model: synthetic-companion').count(),
                     )
                 raise
+            if source is not None:
+                # The workspace can restore the saved source as its active tab
+                # even in a fresh browser context. Focus the folder, not that chat.
+                folder_tab = later.get_by_role('tablist', name='Tabs', exact=True).get_by_role(
+                    'tab', name='Synthetic continuity', exact=True)
+                if folder_tab.is_visible():
+                    checkpoint('browser-recall-focus-folder')
+                    folder_tab.click()
+                    expect(folder_tab).to_have_attribute('aria-selected', 'true')
+                    later.wait_for_url(path, timeout=10000)
             try:
                 turn(later, prompts['later'], RECALL_DATE if retained_folder is None else UPGRADE_RECALL_DATE,
                      phase='browser-recall')
