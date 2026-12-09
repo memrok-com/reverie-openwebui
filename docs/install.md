@@ -11,6 +11,11 @@ For v0.1.0, use the [v0.1.1 upgrade instructions](https://github.com/memrok-com/
 - Have an authorized Open WebUI administrator token, the ID of a base model already available in Open WebUI, and the ID of the user who should see **Reverie Companion**. Use IDs, not display names; the installer grants preset read access only to the specified user.
 - Have an OpenAI-compatible chat-completions URL, model ID, and provider key if required for **memory formation**. Open WebUI sends the selected scene text to that endpoint when a player memorizes a scene. The existing chat provider is separate and receives recalled context on later prompts. Use endpoints appropriate for that content.
 
+Starting with Reverie v0.1.3, the installer requires a valid reported Open WebUI
+version but does not reject a host just for being outside documented support.
+Before running `apply`, confirm that your image pair is documented as supported
+or has passed [exact-image qualification](../compatibility/README.md#qualify-an-update-for-a-git-managed-stack).
+
 ### Find the setup values
 
 | Value | Where to find it |
@@ -98,11 +103,6 @@ does not provide that method. Keep the existing installation and data. Do not
 run `apply`, recreate the preset, or import the whole candidate bundle over an
 existing install: the clean installer continues to refuse ID conflicts.
 
-The Function ID stays `reverie_memory`. The display name is
-**Memory for this chat** in the v0.1.1 and v0.1.2 release images and
-**Memories of this chat** in newer bundles with the open-book icon. Use the
-name in the bundle you render below.
-
 1. Back up both data volumes. Replace only the sidecar image with one that
    includes the chat memory view. Keep the same project, volumes, network and
    token; leave the Open WebUI image and service unchanged. Render the new
@@ -112,15 +112,15 @@ name in the bundle you render below.
    include the other Functions or the model object.
 2. In native **Admin → Functions**, confirm `reverie_memory` does not already
    exist. Import that single-Function JSON with **Import JSON**.
-   Confirm the ID is `reverie_memory` and the name and source match the
-   rendered bundle. Enable it as an Action. Leave the existing Filter, Event
-   and Actions intact.
+   Confirm the ID is `reverie_memory`, the name is **Memory for this chat**, and
+   the content matches the reviewed candidate. Enable it as an Action. Leave
+   the existing Filter, Event and Actions intact.
 3. Edit the **existing Reverie Companion** preset in native model administration.
-   Append the imported chat memory Action to its selected Actions. Preserve every
+   Append **Memory for this chat** to its selected Actions. Preserve every
    existing Action, base model, parameter, capability and access grant, then
    save. Do not import or recreate the preset from the bundle.
 4. As the granted player, open an existing private opted-in saved chat and use
-   the chat memory Action under the latest completed reply. Confirm the saved
+   **Memory for this chat** under the latest completed reply. Confirm the saved
    cutoff and recollections, or the explicit not-memorized/empty/re-memorizing state.
    Verify the two existing Actions still appear and the native deletion Event
    remains active. No chat or memory needs to be regenerated for this addition.
@@ -135,9 +135,8 @@ recollections is distinct from a scene that was never memorized. Pending native
 deletion cleanup or unavailable/corrupt provenance storage blocks the view; it
 does not run cleanup, recall, reflection or repair.
 
-To roll back the addition, remove only the imported chat memory Action from the
-preset, disable `reverie_memory`, and restore the previous sidecar image pin.
-Keep both volumes.
+To roll back the addition, remove only **Memory for this chat** from the preset,
+disable that Function, and restore the previous sidecar image pin. Keep both volumes.
 
 ## Update Memorize on an existing v0.1.1 install
 
@@ -183,6 +182,6 @@ This release does not support shared or nested folders, attachments or tools in 
 ## Disable without deleting data
 
 1. Change enabled folders to an ordinary default model.
-2. In native Admin Functions, disable **Reverie continuity**, **Reverie native deletion**, **What reached this reply?**, **Memorize through this reply**, and **Memories of this chat** (`reverie_memory`, named **Memory for this chat** in v0.1.2). Detach the Actions from the preset or disable/remove the preset through model administration.
+2. In native Admin Functions, disable **Reverie continuity**, **Reverie native deletion**, **What reached this reply?**, **Memorize through this reply**, and **Memory for this chat**. Detach the Actions from the preset or disable/remove the preset through model administration.
 3. Verify an ordinary chat. Then remove the sidecar service and its dedicated network configuration, remove the Reverie environment entries from the UI, and recreate it normally without changing its image or existing data volume.
 4. Keep both named volumes. The UI volume contains chats and Reverie records; `reverie_data` contains engine databases. Do **not** use `docker compose down --volumes` to disable Reverie.

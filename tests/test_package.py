@@ -1,40 +1,22 @@
 """Offline package and synthetic reflection transport contracts."""
-import base64
 import io
+import hashlib
 import json
 import os
 import unittest
 from unittest.mock import patch
-from xml.etree import ElementTree
 
 import install
 from demo.fixture import completion, reflection
 from test_functions import load
 
 class PackageTests(unittest.TestCase):
-    def test_native_reply_actions_have_distinct_embedded_icons_and_labels(self):
-        bundle = install.bundle('synthetic-companion', 'synthetic-user')
-        labels = {'reverie_inspect': 'What reached this reply?',
-                  'reverie_memorize': 'Memorize through this reply',
-                  'reverie_memory': 'Memories of this chat'}
-        icons = set()
-        for function in bundle['functions']:
-            header = function['content'].split('"""', 2)[1]
-            metadata = dict(line.split(': ', 1) for line in header.strip().splitlines())
-            fid = function['id']
-            if fid not in labels:
-                self.assertNotIn('icon_url', metadata)
-                continue
-            url = metadata.get('icon_url', '')
-            self.assertTrue(url.startswith('data:image/svg+xml;base64,'), fid)
-            svg = ElementTree.fromstring(base64.b64decode(url.split(',', 1)[1], validate=True))
-            self.assertEqual(svg.tag, '{http://www.w3.org/2000/svg}svg')
-            self.assertEqual(svg.attrib['viewBox'], '0 0 24 24')
-            self.assertTrue(svg.findall('{http://www.w3.org/2000/svg}path'), fid)
-            icons.add(url)
-            self.assertEqual(function['name'], labels[fid])
-            self.assertEqual(metadata['title'], labels[fid])
-        self.assertEqual(len(icons), len(labels))
+    def test_compatibility_release_preserves_v012_native_payload(self):
+        package = install.bundle('synthetic-companion', 'synthetic-user')
+        native = {key: package[key] for key in ('functions', 'model')}
+        canonical = json.dumps(native, sort_keys=True, ensure_ascii=True, separators=(',', ':')).encode()
+        self.assertEqual(hashlib.sha256(canonical).hexdigest(),
+                         '9f8718c4a149c80c91430218f1cfbb780a7fd74545a669cddabef2d28ba1b74a')
 
     def test_bundle_reproducible_and_native_attachment(self):
         package = install.bundle('synthetic-companion','synthetic-user')
@@ -68,7 +50,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(client.writes,[])
 
     def test_installer_version_failure_precedes_all_other_calls(self):
-        for version in ({'version':'0.13.3'}, {'version':'0.13.4-dev'}, {}, []):
+        for version in ({'version':''}, {'version':42}, {}, []):
             class Fake:
                 def call(self, path, value=None):
                     if path != '/api/version' or value is not None:
@@ -147,14 +129,15 @@ class EventInstallationTests(unittest.TestCase):
     def test_clean_install_activates_event_without_global_flag(self):
         package = install.bundle('synthetic', 'owner')
         class Fake:
-            def __init__(self):
+            def __init__(self, version):
+                self.version = version
                 self.functions = {}
                 self.model = None
                 self.writes = []
             def call(self, path, value=None):
                 if value is not None:
                     self.writes.append(path)
-                if path == '/api/version': return {'version':'0.13.4'}
+                if path == '/api/version': return {'version':self.version}
                 if path == '/api/v1/functions/': return []
                 if path == '/api/v1/models/all': return []
                 if path == '/api/models':
@@ -171,12 +154,14 @@ class EventInstallationTests(unittest.TestCase):
                     return function
                 elif path == '/api/v1/models/create': self.model = value
                 elif path.startswith('/api/v1/models/model?'): return self.model
-        client = Fake()
-        install.apply(client, package)
-        event = client.functions['reverie_event']
-        self.assertTrue(event['is_active'])
-        self.assertFalse(event['is_global'])
-        self.assertTrue(client.functions['reverie_filter']['is_global'])
+        for version in ('0.13.4', '0.14.0', '0.25.0'):
+            with self.subTest(version=version):
+                client = Fake(version)
+                install.apply(client, package)
+                event = client.functions['reverie_event']
+                self.assertTrue(event['is_active'])
+                self.assertFalse(event['is_global'])
+                self.assertTrue(client.functions['reverie_filter']['is_global'])
         ns, _, _ = load('event')
         self.assertTrue(callable(ns['Event']().event))
 

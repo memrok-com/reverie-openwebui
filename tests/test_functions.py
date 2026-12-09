@@ -265,7 +265,7 @@ class FunctionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(result['done'])
                 self.assertIn('Another memorized chat', result['description'])
                 self.assertIn(recovery, result['description'])
-                self.assertNotIn('Memories of this chat', result['description'])
+                self.assertNotIn('Check Memory for this chat', result['description'])
                 n['rpc'].assert_not_awaited()
                 self.assertIsNone(n['anchor'](character, 'c'))
                 self.assertEqual(n['anchor'](character, old.id), original_anchor)

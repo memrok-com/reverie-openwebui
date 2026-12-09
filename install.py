@@ -1,8 +1,8 @@
 """Reproducible Function bundle and explicit local-only clean installation; stdlib only."""
 import argparse
-from base64 import b64encode
 import json
 from pathlib import Path
+import re
 import sys
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
@@ -11,20 +11,7 @@ ROOT = Path(__file__).resolve().parent
 UI_IMAGE = 'ghcr.io/open-webui/open-webui@sha256:0c4439e78c24c85e3e7a41936771d3b02f0df38daf28a086cd83ca74804f7676'
 ENGINE_REVISION = 'ca969c4e64bae35f9d1ea92df53535be85a6658e'
 BUNDLE_VERSION = '0.1.2'
-
-# Reply toolbar glyphs, drawn on the same 24px grid as the host's icons:
-# incoming arrow, bookmark with plus, and open book, respectively.
-ACTION_ICON_PATHS = {
-    'inspect': 'M14 5h5a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-6l-4 3v-3H7a2 2 0 0 1-2-2v-1 M3 10h13m-4-4 4 4-4 4',
-    'memorize': 'M6 4h12v16l-6-4-6 4z M9 9h6m-3-3v6',
-    'memory': 'M12 6v15 M3 4h4a5 5 0 0 1 5 5 5 5 0 0 1 5-5h4v14h-4a5 5 0 0 0-5 3 5 5 0 0 0-5-3H3z',
-}
-
-def action_icon(kind):
-    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
-           '<path fill="none" stroke="#525252" stroke-width="2" stroke-linecap="round" '
-           f'stroke-linejoin="round" d="{ACTION_ICON_PATHS[kind]}"/></svg>')
-    return 'data:image/svg+xml;base64,' + b64encode(svg.encode('ascii')).decode('ascii')
+IMAGE_VERSION = '0.1.3'
 
 class InstallError(Exception):
     pass
@@ -36,17 +23,15 @@ class NoRedirect(HTTPRedirectHandler):
 def bundle(base_model, user_id):
     common = (ROOT/'functions/common.py').read_text()
     functions = []
-    for kind, name in (('filter','Reverie continuity'), ('inspect','What reached this reply?'), ('memorize','Memorize through this reply'), ('event','Reverie native deletion'), ('memory','Memories of this chat')):
-        icon = f'icon_url: {action_icon(kind)}\n' if kind in ACTION_ICON_PATHS else ''
-        content = (f'"""\ntitle: {name}\nversion: {BUNDLE_VERSION}\n{icon}"""\n'
-                   + common + '\n' + (ROOT/f'functions/{kind}.py').read_text())
+    for kind, name in (('filter','Reverie continuity'), ('inspect','What reached this reply?'), ('memorize','Memorize through this reply'), ('event','Reverie native deletion'), ('memory','Memory for this chat')):
+        content = ('"""\ntitle: '+name+'\nversion: '+BUNDLE_VERSION+'\n"""\n'+common+'\n'+(ROOT/f'functions/{kind}.py').read_text())
         functions.append({'id':'reverie_'+kind, 'name':name, 'content':content, 'meta':{}})
     model = {'id':'reverie-companion', 'name':'Reverie Companion', 'base_model_id':base_model,
         'meta':{'description':'Lets your character recall scenes you’ve memorized in this folder. Set as the folder default; choosing it for one chat doesn’t turn memory on.',
                 'capabilities':{'memory':False,'builtin_tools':False},
                 'actionIds':['reverie_inspect','reverie_memorize','reverie_memory']},
         'params':{}, 'access_grants':[{'principal_type':'user','principal_id':user_id,'permission':'read'}]}
-    return {'format':1, 'open_webui':'0.13.4', 'ui_image':UI_IMAGE,
+    return {'format':1, 'open_webui':'0.13.4', 'open_webui_policy':'functional', 'ui_image':UI_IMAGE,
             'reverie':'0.3.0', 'engine_revision':ENGINE_REVISION, 'functions':functions,'model':model}
 
 class Client:
@@ -88,10 +73,16 @@ def matches(actual, expected):
         return isinstance(actual, list) and len(actual) == len(expected) and all(matches(a,b) for a,b in zip(actual,expected))
     return actual == expected
 
+def reported_version(response):
+    version = response.get('version') if isinstance(response, dict) else None
+    if not isinstance(version, str) or len(version) > 80 or not re.fullmatch(
+            r'[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?', version):
+        return None
+    return version
+
 def apply(client, package):
-    version = client.call('/api/version')
-    if not isinstance(version, dict) or version.get('version') != '0.13.4':
-        raise InstallError('Only exact Open WebUI 0.13.4 is supported; nothing was written.')
+    if reported_version(client.call('/api/version')) is None:
+        raise InstallError('Open WebUI did not report a valid version; nothing was written.')
     # Complete all conflict and base-model checks before the first write.
     existing_functions = items(client.call('/api/v1/functions/'))
     existing_models = items(client.call('/api/v1/models/all'))

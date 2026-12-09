@@ -36,14 +36,29 @@ def api(path, value=None, token=None):
         return json.load(response)
 
 
+def check_install_policy(install, package):
+    response = api('/api/version')
+    policy = package.get('open_webui_policy')
+    if policy == 'functional':
+        version = install.reported_version(response)
+    elif 'open_webui_policy' not in package:
+        version = response.get('version') if isinstance(response, dict) else None
+        if isinstance(version, str) and version and version != package['open_webui']:
+            return {'status': 'incompatible', 'check': 'unsupported-version', 'version': version}
+    else:
+        return {'status': 'indeterminate', 'check': 'unknown-installer-policy'}
+    if not isinstance(version, str) or not version:
+        return {'status': 'indeterminate', 'check': 'host-version-unavailable'}
+    return {'status': 'ready', 'version': version}
+
+
 def bootstrap():
     # Import only the package extracted from the released sidecar.
     sys.path.insert(0, '/tmp/compat-package')
     import install
-    version = api('/api/version').get('version')
-    required = install.bundle('synthetic-companion', 'synthetic-player')['open_webui']
-    if not version or version != required:
-        return {'status': 'incompatible', 'check': 'unsupported-version', 'version': version}
+    policy = check_install_policy(install, install.bundle('synthetic-companion', 'synthetic-player'))
+    if policy['status'] != 'ready':
+        return policy
     steps = (
         ('first-admin-signup', '/api/v1/auths/signup', {'name': 'Synthetic admin', 'email': 'admin@pilot.invalid', 'password': PASSWORD}),
         ('admin-signin', '/api/v1/auths/signin', {'email': 'admin@pilot.invalid', 'password': PASSWORD}),
@@ -83,7 +98,7 @@ def bootstrap():
                                           'Preset was not present'))
         return {'status': 'incompatible' if mismatch else 'indeterminate',
                 'check': 'released-installer-readback' if mismatch else 'released-installer-failed'}
-    return {'status': 'ready', 'version': version, 'login': True, 'install': True}
+    return {**policy, 'login': True, 'install': True}
 
 
 def native_state():
@@ -94,8 +109,9 @@ def native_state():
     if admin.get('role') != 'admin' or player.get('role') != 'user':
         raise ValueError('synthetic-account-roles')
     package = install.bundle('synthetic-companion', player['id'])
-    if api('/api/version').get('version') != package['open_webui']:
-        return {'status': 'incompatible', 'check': 'unsupported-version'}
+    policy = check_install_policy(install, package)
+    if policy['status'] != 'ready':
+        return policy
     client = install.Client('http://127.0.0.1:8080', admin['token'])
     model = package['model']
     try:

@@ -41,8 +41,11 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
         player_reverie_model=any(m.get('id') == 'reverie-companion' for m in models),
     )
 
+    editor_selector = '#chat-input:visible, [id^="note-chat-input-"][contenteditable="true"]:visible'
+
     def turn(page, prompt, date=None, *, phase):
-        editor = page.locator('#chat-input')
+        checkpoint(phase + '-editor')
+        editor = page.locator(editor_selector)
         expect(editor).to_be_visible(timeout=18000)
         editor.fill(prompt)
         editor.press('Enter')
@@ -61,10 +64,14 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
     with sync_playwright() as automation:
         browser = automation.chromium.launch()
         try:
-            context = browser.new_context(viewport={'width': 1200, 'height': 900}, service_workers='block')
-            context.set_default_timeout(8000)
-            context.route('**/*', lambda route: route.continue_() if route.request.url.startswith(base + '/') else route.abort())
-            context.add_init_script(f'if (location.origin === {json.dumps(base)}) localStorage.setItem("token", {json.dumps(token)});')
+            def open_context():
+                session = browser.new_context(viewport={'width': 1200, 'height': 900}, service_workers='block')
+                session.set_default_timeout(8000)
+                session.route('**/*', lambda route: route.continue_() if route.request.url.startswith(base + '/') else route.abort())
+                session.add_init_script(f'if (location.origin === {json.dumps(base)}) localStorage.setItem("token", {json.dumps(token)});')
+                return session
+
+            context = open_context()
             path = base + '/folders/' + folder_id
             checkpoint('browser-open-home')
             ordinary = context.new_page()
@@ -104,13 +111,26 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
                 else:
                     raise RuntimeError('synthetic-source-not-published')
             checkpoint('browser-recall-page')
-            later = source if source is not None else context.new_page()
+            if source is not None:
+                context.close()
+                context = open_context()
+            later = context.new_page()
             checkpoint('browser-recall-navigation')
-            later.goto(path, wait_until='commit', timeout=20000)
+            later.goto(path, wait_until='domcontentloaded', timeout=20000)
             checkpoint('browser-recall-model')
             # The editor may render before the saved folder's model wins over
             # the ordinary chat's last selected model in a new browser session.
             expect(later.get_by_role('button', name='Selected model: Reverie Companion')).to_be_visible(timeout=18000)
+            if source is not None:
+                # The workspace can restore the saved source as its active tab
+                # even in a fresh browser context. Focus the folder, not that chat.
+                folder_tab = later.get_by_role('tablist', name='Tabs', exact=True).get_by_role(
+                    'tab', name='Synthetic continuity', exact=True)
+                if folder_tab.is_visible():
+                    checkpoint('browser-recall-focus-folder')
+                    folder_tab.click()
+                    expect(folder_tab).to_have_attribute('aria-selected', 'true')
+                    later.wait_for_url(path, timeout=10000)
             turn(later, prompts['later'], RECALL_DATE if retained_folder is None else UPGRADE_RECALL_DATE,
                  phase='browser-recall')
             checkpoint('browser-recall-inspector')
