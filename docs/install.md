@@ -93,7 +93,7 @@ To add another player, open **Access Control** for **Reverie Companion** in Open
 ## Add the chat memory view to an existing v0.1.0 install
 
 This is a native addition of one Function and one preset binding. It requires a
-v0.1.1 sidecar with `inspectEpisode`; the original v0.1.0 engine
+v0.1.1 or newer sidecar with `inspectEpisode`; the original v0.1.0 engine
 does not provide that method. Keep the existing installation and data. Do not
 run `apply`, recreate the preset, or import the whole candidate bundle over an
 existing install: the clean installer continues to refuse ID conflicts.
