@@ -2,6 +2,8 @@
 
 This probe checks released artifacts in a disposable Linux/amd64 Docker project, never a deployed stack. A pull request checks an expected installer refusal twice and verifies the supported-pair control. On `main`, scheduled and no-input manual runs resolve upstream `:latest` once and test that exact digest against the pinned adapter. Pinned manual runs test the supplied digest instead.
 
+The PR fixture depends on the legacy installer's version refusal. Replace it with a deterministic negative control before moving the probe's adapter pin to a release with a functional policy.
+
 To run the supported control on a disposable Linux Docker host with Python and the Compose plugin:
 
 ```sh

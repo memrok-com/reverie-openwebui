@@ -11,6 +11,11 @@ For v0.1.0, use the [v0.1.1 upgrade instructions](https://github.com/memrok-com/
 - Have an authorized Open WebUI administrator token, the ID of a base model already available in Open WebUI, and the ID of the user who should see **Reverie Companion**. Use IDs, not display names; the installer grants preset read access only to the specified user.
 - Have an OpenAI-compatible chat-completions URL, model ID, and provider key if required for **memory formation**. Open WebUI sends the selected scene text to that endpoint when a player memorizes a scene. The existing chat provider is separate and receives recalled context on later prompts. Use endpoints appropriate for that content.
 
+Starting with Reverie v0.1.3, the installer requires a valid reported Open WebUI
+version but does not reject a host just for being outside documented support.
+Before running `apply`, confirm that your image pair is documented as supported
+or has passed [exact-image qualification](../compatibility/README.md#qualify-an-update-for-a-git-managed-stack).
+
 ### Find the setup values
 
 | Value | Where to find it |
