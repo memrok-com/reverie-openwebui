@@ -13,7 +13,7 @@ TARGET = ('ghcr.io/open-webui/open-webui@'
           'sha256:91698f9fdb11b70a07db780f95a1d4dd06ffdfa36a0830424bb0ff4312e12c10')
 START = ('ghcr.io/open-webui/open-webui@'
          'sha256:d6c085678f7e3f474aa2a92ac9831cb68759dcfd951de250ebbb37dac5cd0255')
-PR_HEAD = '15f53142b93b13514eaade7a474781a1b3f60d9d'
+PR_HEAD = '8a5b63f04beb70af5e81003d5981370ff839f788'
 LOCAL = 'reverie-0140-diagnostic:local'
 
 
@@ -25,7 +25,7 @@ def candidate(root):
     checkout = Path(__file__).resolve().parents[1]
     installer = (checkout / 'install.py').read_bytes()
     expected = {
-        'install.py': 'f2fef8ade9d031e3be376a2f5522f195118657cc371737c388955a84a0dcf8b0',
+        'install.py': 'b9906f309c449ddfa1673b8c85678c1f9367e6a1a4c38f41496c638333ea9c08',
         'compatibility/inside.py': 'b55d980d3bf2a65d67a7947584d75da8afb272dff54b49a8b6cd93b3ca6daf8d',
     }
     if any(hashlib.sha256((checkout / path).read_bytes()).hexdigest() != digest

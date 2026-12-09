@@ -42,9 +42,11 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
         player_reverie_model=any(m.get('id') == 'reverie-companion' for m in models),
     )
 
+    editor_selector = '#chat-input:visible, [id^="note-chat-input-"][contenteditable="true"]:visible'
+
     def turn(page, prompt, date=None, *, phase):
         checkpoint(phase + '-editor')
-        editor = page.locator('#chat-input')
+        editor = page.locator(editor_selector)
         expect(editor).to_be_visible(timeout=18000)
         response_codes = []
 
@@ -163,9 +165,11 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
             later = None
             failed_requests = []
             try:
-                # The saved-chat evidence verifies a different chat ID, not a
-                # different browser session. Keep the known-working player page.
-                later = source if source is not None else context.new_page()
+                # Do not restore the source chat's active workspace tab.
+                if source is not None:
+                    context.close()
+                    context = open_context()
+                later = context.new_page()
                 later.on('requestfailed', lambda request: failed_requests.append(request.resource_type)
                          if request.url.startswith(base + '/') and len(failed_requests) < 20 else None)
                 phase = 'browser-recall-navigation'
@@ -216,7 +220,7 @@ def check(base, prompts, password, collect, checkpoint, diagnostic, *, retained_
                     'folder_regions': later.get_by_role('region', name='Folder', exact=True).count(),
                     'chats_tabs': later.get_by_role('tab', name='Chats', exact=True).count(),
                     'folder_options': later.get_by_role('button', name='Folder options', exact=True).count(),
-                    'visible_composers': later.locator('#chat-input:visible').count(),
+                    'visible_composers': later.locator(editor_selector).count(),
                     'composers': later.locator('#chat-input').count(),
                 }
                 raise
